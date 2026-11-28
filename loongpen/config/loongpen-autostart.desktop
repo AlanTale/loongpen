@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=loongpen
+# 与 packaging/loongpen.desktop（菜单入口）保持一致：同一应用两处显示名不得漂移
+Name[zh_CN]=loongpen
+Comment=WPS 全屏放映低延迟批注工具（登录自启，后台驻留）
+Comment[zh_CN]=登录后自动驻留，WPS 全屏放映时自动出现批注侧边栏
+# Exec 刻意不带 --show-settings：登录自启只后台驻留，不弹设置页
+# 显式锁定 X11（xcb）平台：Wayland 会话下 Qt 会自动选 wayland 插件，
+# 窗口跟踪 / XShape 输入穿透 / XTEST 全部失效，放映时侧边栏永不出现。
+# 用 env 而非 shell 展开，XDG autostart 的 Exec 不经过 shell。
+Exec=env QT_QPA_PLATFORM=xcb /usr/bin/loongpen
+Icon=loongpen
+Terminal=false
+X-GNOME-Autostart-enabled=true
+# 自启条目不进应用菜单（菜单入口由 /usr/share/applications/loongpen.desktop 提供）
+NoDisplay=true

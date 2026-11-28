@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=loongpen
+Name[zh_CN]=loongpen
+GenericName=Presentation Annotator
+GenericName[zh_CN]=演示批注工具
+Comment=WPS 全屏放映低延迟批注工具（后台驻留，放映时自动显示侧边栏）
+Comment[zh_CN]=WPS 全屏放映低延迟批注工具（后台驻留，放映时自动显示侧边栏）
+Exec=/usr/bin/loongpen --show-settings
+Icon=loongpen
+Terminal=false
+Categories=Office;Presentation;Utility;
+Keywords=ppt;wps;annotator;批注;幻灯片;
+StartupNotify=false
+X-GNOME-Autostart-enabled=false

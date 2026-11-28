@@ -1,0 +1,33 @@
+# systemd user service —— loongpen 自启样例
+# 安装方法：
+#   mkdir -p ~/.config/systemd/user
+#   cp config/loongpen.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now loongpen
+# 查看状态/日志：
+#   systemctl --user status loongpen
+#   journalctl --user -u loongpen -f
+# 无 root 用户目录安装时：将 ExecStart 改为实际二进制路径
+# （如 /home/<用户>/.local/bin/loongpen），见 docs/BUILD.md 第 4 节。
+
+[Unit]
+Description=LoongArch PPT annotator (loongpen)
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+# 兜底：仅当会话未导入 DISPLAY 时才回退到 :0。
+# （$$ 是 systemd 的转义，交给 shell 的是 ${DISPLAY:-:0}）
+# 不可写死 Environment=DISPLAY=:0 —— 那会无条件覆盖会话真实 DISPLAY，
+# 在多显示器或非 :0 会话（远程桌面 :1、SSH 转发）下窗口会落到错误屏幕。
+# 推荐由桌面会话启动时执行一次：
+#   systemctl --user import-environment DISPLAY XAUTHORITY
+ExecStart=/bin/sh -c 'export DISPLAY="$${DISPLAY:-:0}"; exec /usr/bin/loongpen'
+Restart=on-failure
+RestartSec=3
+# 确保在图形会话内运行（D-Bus/X11 可用）
+Environment=QT_QPA_PLATFORM=xcb
+
+[Install]
+WantedBy=graphical-session.target

@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>loongpen · 侧边栏与笔迹效果渲染</title>
+<style>
+  :root{
+    --ink:#1A4B8C;
+    --ink-strong:#0F3A70;
+    --line:rgba(26,75,140,.353);   /* QColor(0x1A,0x4B,0x8C,90) */
+    --paper:rgba(255,255,255,.965);
+    --page:#E9EEF5;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:radial-gradient(1200px 600px at 20% -10%, #F7FAFE 0%, var(--page) 55%, #DDE5EF 100%);
+    font-family:"Noto Sans CJK SC","Source Han Sans SC","Microsoft YaHei","PingFang SC",sans-serif;
+    color:#243447;
+    padding:44px 48px 64px;
+    min-height:100vh;
+  }
+  .head{max-width:1480px;margin:0 auto 30px;}
+  .head h1{
+    font-size:24px;margin:0 0 8px;font-weight:700;letter-spacing:.5px;
+    color:var(--ink);
+  }
+  .head p{margin:0;font-size:13px;line-height:1.7;color:#5C6B7E;}
+  .head code{
+    font-family:Consolas,Menlo,monospace;font-size:12px;
+    background:#FFFFFFB0;border:1px solid #C8D5E4;border-radius:4px;padding:1px 5px;color:#2A5C96;
+  }
+
+  .row{
+    max-width:1480px;margin:0 auto 34px;
+    display:flex;flex-wrap:wrap;gap:28px;align-items:flex-start;
+  }
+  .card{
+    background:#FFFFFF;
+    border:1px solid #D3DEEB;
+    border-radius:14px;
+    padding:18px 18px 20px;
+    box-shadow:0 10px 26px -18px rgba(24,54,92,.45);
+  }
+  .card > .cap{
+    display:flex;align-items:baseline;gap:10px;
+    margin:0 0 12px;font-size:14px;font-weight:600;color:#284866;
+  }
+  .card > .cap small{font-weight:400;font-size:12px;color:#7B8BA0;}
+
+  /* ---------- 侧边栏 ---------- */
+  .stage{
+    background:#EDF2F8;
+    background-image:
+      linear-gradient(45deg,#E4EAF2 25%,transparent 25%,transparent 75%,#E4EAF2 75%),
+      linear-gradient(45deg,#E4EAF2 25%,transparent 25%,transparent 75%,#E4EAF2 75%);
+    background-size:24px 24px;
+    background-position:0 0,12px 12px;
+    border-radius:12px;
+    padding:38px 40px;
+    display:flex;justify-content:center;
+  }
+  .bar{
+    position:relative;
+    width:104px;              /* 52 × 2 */
+    padding:8px 4px;          /* 4/2 × 2 */
+    display:flex;flex-direction:column;gap:12px;   /* 6 × 2 */
+    border:3px solid var(--line);                  /* 1.5 × 2 */
+    border-radius:20px;                            /* 10 × 2 */
+    background:var(--paper);
+  }
+  .tbtn{
+    width:96px;height:96px;    /* 48 × 2 */
+    border:3px solid transparent;
+    border-radius:16px;        /* 8 × 2 */
+    background:transparent;
+    color:var(--ink);
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:3px;
+    font-size:22px;            /* 11 × 2 */
+    line-height:1;
+    font-family:inherit;
+    cursor:default;
+    padding:0;
+  }
+  .tbtn svg{width:48px;height:48px;display:block;}   /* 24 × 2 */
+  .tbtn.checked{background:#CFE0F5;color:var(--ink-strong);}
+  .tbtn.pressed{background:#E9E9E9;}
+
+  /* 磁吸贴片 20×48，与栏体留约 1px 缝隙（独立贴片，四周细描边） */
+  .tab{
+    position:absolute;
+    width:40px;height:96px;    /* 20×48 × 2 */
+    border:2px solid #C9D3E0;  /* 1px 中性浅灰 */
+    border-radius:10px;        /* 四边圆角 5×2 */
+    background:var(--paper);
+    display:flex;align-items:center;justify-content:center;
+  }
+  .tab.left-r{left:112px;}       /* 栏体边框外沿 110 + 缝隙 2 */
+  .tab svg{width:48px;height:48px;display:block;}
+
+  .group{position:relative;}
+  .group .bar{margin-right:64px;}   /* 让标签与面板有落位空间 */
+
+  /* ---------- 画笔面板（220 逻辑 → 440） ---------- */
+  .panel{
+    width:440px;
+    padding:16px 20px 20px;     /* 8/10/10/12 × 2 */
+    border:3px solid var(--line);
+    border-radius:20px;
+    background:rgba(255,255,255,.973);
+    display:flex;flex-direction:column;gap:20px;   /* 10 × 2 */
+    position:absolute;
+    left:152px;                 /* 标签右沿 140 + 间隙 12 */
+    top:272px;                  /* 标签中心（第 3 个按钮中心） */
+    transform:translateY(-50%);
+  }
+  .phead{display:flex;align-items:center;gap:6px;height:56px;}
+  .phead .tip{width:56px;height:56px;color:var(--ink);}
+  .phead .title{font-size:30px;font-weight:600;color:var(--ink);}
+  .phead .spacer{flex:1;}
+  .phead .close{
+    width:56px;height:56px;border:none;background:transparent;
+    color:var(--ink);font-size:26px;line-height:1;cursor:default;font-family:inherit;
+  }
+
+  .types{display:flex;justify-content:center;gap:32px;}
+  .opt{display:flex;align-items:center;gap:8px;}
+  .opt .lbl{font-size:28px;color:#5B6472;}
+  .opt.on .lbl{color:var(--ink);font-weight:600;}
+  .type-btn{
+    width:80px;height:80px;
+    border:6px solid #BBBBBB;
+    border-radius:12px;
+    background:#FFFFFF;
+    color:var(--ink);
+    display:flex;align-items:center;justify-content:center;
+    padding:0;cursor:default;
+  }
+  .type-btn.on{border-color:var(--ink);background:#EAF1FA;}
+  .type-btn svg{width:64px;height:64px;display:block;}
+
+  .colors{display:grid;grid-template-columns:repeat(3,80px);gap:16px;justify-content:center;}
+  .sw{
+    width:80px;height:80px;border-radius:12px;border:6px solid transparent;
+    padding:0;cursor:default;
+  }
+  .sw.on{border-color:var(--ink);}
+  .sw.white{border-color:#BBBBBB;}
+
+  .width-row{display:flex;align-items:center;gap:18px;height:88px;}
+  .width-row .lbl{font-size:28px;color:var(--ink);}
+  .slider{position:relative;flex:1;height:88px;display:flex;align-items:center;}
+  .groove{position:relative;width:100%;height:8px;border-radius:4px;background:#C9D1DA;}
+  .groove .fill{position:absolute;left:0;top:0;bottom:0;width:21%;border-radius:4px;background:#2E6DB4;}
+  .handle{
+    position:absolute;left:21%;top:50%;
+    width:38px;height:38px;margin-left:-19px;margin-top:-19px;
+    border-radius:50%;background:#FDFDFD;border:4px solid #8A97A6;
+    box-shadow:0 2px 5px rgba(30,50,80,.28);
+  }
+  .width-row .val{font-size:28px;color:var(--ink);width:56px;text-align:right;}
+
+  /* ---------- 笔迹 ---------- */
+  .stroke-card{flex:1 1 100%;max-width:1480px;}
+  .stroke-card canvas{display:block;width:100%;height:96px;}
+  .srow{
+    display:flex;align-items:center;gap:18px;
+    border-bottom:1px dashed #DCE4EE;
+  }
+  .srow:last-child{border-bottom:none;}
+  .srow .meta{width:250px;flex:none;padding:6px 0;}
+  .srow .meta b{display:block;font-size:14px;color:#28455F;font-weight:600;}
+  .srow .meta span{display:block;font-size:12px;color:#7C8A9C;margin-top:3px;}
+  .srow canvas{flex:1;height:92px;}
+  .note{
+    margin:10px 0 0;font-size:12px;line-height:1.75;color:#6C7C90;
+    background:#F5F8FC;border:1px solid #E1E8F1;border-radius:8px;padding:10px 14px;
+  }
+  .note code{font-family:Consolas,Menlo,monospace;color:#2A5C96;font-size:11px;}
+
+  .legend{display:flex;gap:18px;flex-wrap:wrap;margin-top:14px;font-size:12px;color:#6C7C90;}
+  .legend i{display:inline-block;width:26px;height:0;border-top:3px solid #111;vertical-align:middle;margin-right:6px;border-radius:2px;}
+</style>
+</head>
+<body>
+
+<div class="head">
+  <h1>loongpen · 侧边栏 / 画笔面板 / 软硬笔迹</h1>
+  <p>按源码常量 1:1 还原，整体 2× 显示。侧边栏 <code>52×326</code>（栏宽 = 48 按钮 + 左右 2px），按钮 <code>48</code> 间距 <code>6</code>、圆角 <code>8</code>，栏体圆角 <code>10</code>、描边 <code>1.5px rgba(26,75,140,.35)</code>；选中填充 <code>#CFE0F5</code>；凸出磁吸贴片 <code>20×48</code> 与栏体留约 <code>1px</code> 缝隙、<code>1px</code> 浅灰描边、四边圆角 <code>5</code>、内含 chevron 展开图标；画笔面板固定宽 <code>220</code>，默认粗细 <code>5</code>。</p>
+</div>
+
+<div class="row">
+  <div class="card">
+    <p class="cap">① 默认侧边栏 <small>展开 · 无激活工具</small></p>
+    <div class="stage">
+      <div class="bar" data-bar="default"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <p class="cap">② 选中「批注」 <small>高亮 + 凸出标签（面板收起）</small></p>
+    <div class="stage">
+      <div class="group" style="width:140px;height:652px;">
+        <div class="bar" data-bar="pen"></div>
+        <div class="tab left-r" style="top:224px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <p class="cap">③ 选中「批注」并展开画笔面板 <small>点标签切换面板显隐</small></p>
+    <div class="stage" style="padding:38px 40px 38px 40px;">
+      <div class="group" style="width:592px;height:652px;">
+        <div class="bar" data-bar="pen"></div>
+        <div class="tab left-r" style="top:224px;"></div>
+        <div class="panel">
+          <div class="phead">
+            <svg class="tip" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <g transform="translate(0.48 1.44) scale(0.62 0.72)">
+                <path d="M5.15 18.85 6.45 15.35 16.65 5.15 18.85 7.35 8.65 17.55Z"/>
+                <path d="M15.3 6.5l2.2 2.2"/>
+              </g>
+              <path d="M10.08 16.8q2.88 2.16 5.76 2.16t5.76-3.12"/>
+            </svg>
+            <span class="title">画笔</span>
+            <span class="spacer"></span>
+            <button class="close">✕</button>
+          </div>
+
+          <div class="types">
+            <div class="opt">
+              <button class="type-btn">
+                <svg viewBox="0 0 24 24" fill="currentColor">
+                  <rect x="2.5" y="9.2" width="19" height="5.6" rx="2.8"/>
+                </svg>
+              </button>
+              <span class="lbl">硬笔</span>
+            </div>
+            <div class="opt on">
+              <button class="type-btn on">
+                <svg viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M2.4 8.8Q9.6 8.2 21.6 11.35L21.6 12.65Q9.6 15.8 2.4 15.2Q0.9 15 0.9 12Q0.9 9 2.4 8.8Z"/>
+                </svg>
+              </button>
+              <span class="lbl">软笔</span>
+            </div>
+          </div>
+
+          <div class="colors">
+            <button class="sw" style="background:#000000"></button>
+            <button class="sw white" style="background:#FFFFFF"></button>
+            <button class="sw on" style="background:#E60000"></button>
+            <button class="sw" style="background:#F2C200"></button>
+            <button class="sw" style="background:#00A651"></button>
+            <button class="sw" style="background:#0072C6"></button>
+          </div>
+
+          <div class="width-row">
+            <span class="lbl">粗细</span>
+            <div class="slider">
+              <div class="groove"><div class="fill"></div></div>
+              <div class="handle"></div>
+            </div>
+            <span class="val">5</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="row">
+  <div class="card stroke-card">
+    <p class="cap">④ 软笔效果 <small>普通触摸屏：宽度按书写速度模拟</small></p>
+    <div class="srow">
+      <div class="meta"><b>软笔 · 快写</b><span>约 0.70 px/ms —— 起笔饱满，行笔收细，抬笔收锋</span></div>
+      <canvas data-soft="0.95"></canvas>
+    </div>
+    <div class="srow">
+      <div class="meta"><b>软笔 · 中速</b><span>约 0.35 px/ms —— 中后段渐进收细，锋尖略钝</span></div>
+      <canvas data-soft="0.55"></canvas>
+    </div>
+    <div class="srow">
+      <div class="meta"><b>软笔 · 慢写</b><span>约 0.10 px/ms —— 几乎恒宽，仅末端轻收</span></div>
+      <canvas data-soft="0.20"></canvas>
+    </div>
+    <p class="note">宽度权重 <code>1 − 0.70·s</code>（s 为归一化速度，最细 0.30），前 6px 保持满宽；渲染端再按 <code>0.20 ~ 1.0</code> 映射半线宽。尾段 8~16px 在抬笔时回改权重，末端权重 ≤ <code>0.05</code> 时把末段收成三角尖（收锋），因此只有软笔会出现尖尾。示例取「粗细 8」。</p>
+  </div>
+</div>
+
+<div class="row">
+  <div class="card stroke-card">
+    <p class="cap">⑤ 硬笔效果 <small>权重恒 1.0，全程恒定粗细</small></p>
+    <div class="srow">
+      <div class="meta"><b>硬笔 · 粗细 4</b><span>恒定线宽，圆头圆角，无收锋</span></div>
+      <canvas data-hard="8"></canvas>
+    </div>
+    <div class="srow">
+      <div class="meta"><b>硬笔 · 粗细 8</b><span>同一速度下宽度完全不变</span></div>
+      <canvas data-hard="16"></canvas>
+    </div>
+    <p class="note">硬笔不进入收锋分支：末点权重恒为 <code>1.0</code>（大于收锋阈值 <code>0.05</code>），起止都是圆帽，转弯处为圆角，因此线条视觉重量在快写、慢写、停顿下都保持一致。</p>
+    <div class="legend">
+      <span><i></i>笔迹颜色取当前选色（示例为黑）</span>
+      <span><i></i>线宽取「粗细」滑块值 × 2× 显示缩放</span>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const ICONS = {
+    prev: '<path d="M16 4.5L8 12L16 19.5"/>',
+    next: '<path d="M8 4.5L16 12L8 19.5"/>',
+    pen:  '<path d="M5.15 18.85L6.45 15.35L16.65 5.15L18.85 7.35L8.65 17.55Z"/><path d="M15.3 6.5L17.5 8.7"/>',
+    eraser:'<path d="M13.42 5.64L18.36 10.58L10.58 18.36L5.64 13.42Z"/><path d="M15.32 13.62L10.38 8.68"/><path d="M3 20L21 20"/>',
+    exit:  '<path d="M9.8 3.5L4.3 3.5L4.3 20.5L9.8 20.5"/><path d="M10.5 12L19.7 12"/><path d="M16.2 8.5L19.7 12L16.2 15.5"/>',
+    collapseLeft: '<path d="M17 5.5L11 12L17 18.5"/><path d="M13 5.5L7 12L13 18.5"/>',
+    arrow: '<path d="M15 9.5L1.5 1.5L1.5 17.5Z"/>'
+  };
+  const TEXTS = ['上一页', '下一页', '批注', '橡皮', '退出', '收起'];
+  const ORDER = ['prev', 'next', 'pen', 'eraser', 'exit', 'collapseLeft'];
+
+  function svg(name, extra) {
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" ' +
+           'stroke-linecap="round" stroke-linejoin="round"' + (extra || '') + '>' +
+           ICONS[name] + '</svg>';
+  }
+
+  document.querySelectorAll('.bar').forEach(function (bar) {
+    const checked = bar.dataset.bar === 'pen' ? 2 : -1;
+    bar.innerHTML = ORDER.map(function (name, i) {
+      return '<button class="tbtn' + (i === checked ? ' checked' : '') + '">' +
+             svg(name) + '<span>' + TEXTS[i] + '</span></button>';
+    }).join('');
+  });
+
+  document.querySelectorAll('.tab').forEach(function (tab) {
+    tab.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="#1A4B8C" stroke-width="1.8" ' +
+                    'stroke-linecap="round" stroke-linejoin="round">' +
+                    '<path d="M8 4.5L16 12L8 19.5"/></svg>';
+  });
+
+  // ---------------- 笔迹渲染：复刻 drawStrokePoints 的并集路径 ----------------
+  const MIN_RATIO = 0.20;   // 渲染端最小线宽比
+  const TIP_WEIGHT = 0.05;  // 收锋阈值
+
+  function halfWidth(baseW, w) {
+    return Math.max(baseW * (MIN_RATIO + (1 - MIN_RATIO) * w), 1) * 0.5;
+  }
+
+  function sampleCubic(p0, p1, p2, p3, n) {
+    const out = [];
+    for (let i = 0; i <= n; i++) {
+      const t = i / n, mt = 1 - t;
+      const x = mt*mt*mt*p0.x + 3*mt*mt*t*p1.x + 3*mt*t*t*p2.x + t*t*t*p3.x;
+      const y = mt*mt*mt*p0.y + 3*mt*mt*t*p1.y + 3*mt*t*t*p2.y + t*t*t*p3.y;
+      const dx = 3*mt*mt*(p1.x-p0.x) + 6*mt*t*(p2.x-p1.x) + 3*t*t*(p3.x-p2.x);
+      const dy = 3*mt*mt*(p1.y-p0.y) + 6*mt*t*(p2.y-p1.y) + 3*t*t*(p3.y-p2.y);
+      out.push({ x: x, y: y, speed: Math.hypot(dx, dy) });
+    }
+    return out;
+  }
+
+  // 软笔：速度 → 权重（EMA 跟随），起笔满宽，尾段收锋
+  // peak 为这一笔的稳定书写速度（归一化）：0.95≈快写 / 0.55≈中速 / 0.18≈慢写
+  function softPoints(pts, peak) {
+    const n = pts.length;
+    const smoothstep = function (a, b, x) {
+      const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+      return t * t * (3 - 2 * t);
+    };
+    let w = 1;
+    let weights = pts.map(function (p, i) {
+      const t = i / (n - 1);
+      // 起笔后速度在笔画前半段爬到稳定值，之后维持 —— 对应"开头粗、行笔细"
+      const s = peak * smoothstep(0.04, 0.55, t);
+      const target = 1 - 0.72 * s;
+      w += (target - w) * 0.18;          // 20ms 时间常数下的逐点跟随
+      return w;
+    });
+    // 轻度平滑：避免逐点跟随在轮廓上留下"串珠"感
+    for (let pass = 0; pass < 2; pass++) {
+      const src = weights.slice();
+      for (let i = 0; i < weights.length; i++) {
+        weights[i] = (src[Math.max(0, i - 1)] + src[i] * 2 + src[Math.min(n - 1, i + 1)]) / 4;
+      }
+    }
+
+    // 起笔前 12px（逻辑 6px）保持满宽
+    let acc = 0;
+    for (let i = 1; i < pts.length; i++) {
+      acc += Math.hypot(pts[i].x - pts[i-1].x, pts[i].y - pts[i-1].y);
+      if (acc <= 12) weights[i] = 1; else break;
+    }
+
+    // 尾段 36px 渐收至 0.02（触发渲染端三角尖）
+    let total = 0;
+    const arc = pts.map(function (p, i) {
+      if (i > 0) total += Math.hypot(p.x - pts[i-1].x, p.y - pts[i-1].y);
+      return total;
+    });
+    const tail = 36;
+    for (let i = 0; i < pts.length; i++) {
+      const d = total - arc[i];
+      if (d < tail) {
+        const k = d / tail;              // 0=最末，1=尾段起点
+        weights[i] = weights[i] * (0.02 + (1 - 0.02) * k);
+      }
+    }
+    weights[weights.length - 1] = 0.02;
+
+    return pts.map(function (p, i) { return { x: p.x, y: p.y, w: weights[i] }; });
+  }
+
+  function disc(ctx, p, r) {
+    if (r <= 0) return;
+    ctx.moveTo(p.x + r, p.y);
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+  }
+
+  function ribbon(ctx, pts, baseW, color) {
+    const n = pts.length;
+    const hw = pts.map(function (p) { return halfWidth(baseW, p.w); });
+    const tip = n >= 2 && pts[n-1].w <= TIP_WEIGHT;
+
+    ctx.beginPath();
+    disc(ctx, pts[0], hw[0]);
+    for (let i = 1; i < n; i++) {
+      const isTip = tip && i === n - 1;
+      const curH = isTip ? 0 : hw[i];
+      const d = { x: pts[i].x - pts[i-1].x, y: pts[i].y - pts[i-1].y };
+      const len = Math.hypot(d.x, d.y);
+      if (len > 1e-9) {
+        const nx = -d.y / len, ny = d.x / len;
+        const pv = pts[i-1], pvH = hw[i-1];
+        ctx.moveTo(pv.x + nx * pvH, pv.y + ny * pvH);
+        ctx.lineTo(pts[i].x + nx * curH, pts[i].y + ny * curH);
+        ctx.lineTo(pts[i].x - nx * curH, pts[i].y - ny * curH);
+        ctx.lineTo(pv.x - nx * pvH, pv.y - ny * pvH);
+        ctx.closePath();
+      }
+      if (!isTip) disc(ctx, pts[i], curH);
+    }
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+
+  function setup(cv) {
+    const w = cv.clientWidth, h = cv.clientHeight;
+    cv.width = Math.round(w * 2);
+    cv.height = Math.round(h * 2);
+    const ctx = cv.getContext('2d');
+    ctx.setTransform(2, 0, 0, 2, 0, 0);
+    return { ctx: ctx, w: w, h: h };
+  }
+
+  function pathFor(w, h) {
+    const y = h * 0.52;
+    return {
+      p0: { x: 34, y: y + 12 },
+      p1: { x: w * 0.30, y: y - h * 0.30 },
+      p2: { x: w * 0.62, y: y + h * 0.30 },
+      p3: { x: w - 40, y: y - 8 }
+    };
+  }
+
+  document.querySelectorAll('canvas[data-soft]').forEach(function (cv) {
+    const s = setup(cv);
+    const p = pathFor(s.w, s.h);
+    const raw = sampleCubic(p.p0, p.p1, p.p2, p.p3, 260);
+    ribbon(s.ctx, softPoints(raw, parseFloat(cv.dataset.soft)), 16, '#101010');
+  });
+
+  document.querySelectorAll('canvas[data-hard]').forEach(function (cv) {
+    const s = setup(cv);
+    const p = pathFor(s.w, s.h);
+    const raw = sampleCubic(p.p0, p.p1, p.p2, p.p3, 260);
+    const pts = raw.map(function (q) { return { x: q.x, y: q.y, w: 1.0 }; });
+    ribbon(s.ctx, pts, parseFloat(cv.dataset.hard), '#101010');
+  });
+})();
+</script>
+</body>
+</html>

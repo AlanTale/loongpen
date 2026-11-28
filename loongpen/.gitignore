@@ -1,0 +1,39 @@
+# 构建产物
+build/
+build-*/
+out/
+cmake-build-*/
+
+# 编译中间文件
+*.o
+*.obj
+*.so
+*.so.*
+*.a
+*.dll
+*.exe
+
+# CMake
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+Makefile
+install_manifest.txt
+compile_commands.json
+CPackConfig.cmake
+CPackSourceConfig.cmake
+
+# Qt
+moc_*.cpp
+qrc_*.cpp
+ui_*.h
+*.pro.user*
+
+# IDE / 编辑器
+.vscode/
+.idea/
+*.swp
+*~
+
+# 日志
+*.log

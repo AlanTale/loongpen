@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  manifest.xml —— 加载项清单（与官方 wpsjs 的 wpp 模板 manifest.xml 同构）。
+  官方工程/离线包始终包含本文件，作为加载项的名称与描述元数据：
+    <JsPlugin><ApiVersion/><Name/><Description/></JsPlugin>
+-->
+<JsPlugin>
+  <ApiVersion>1.0.0</ApiVersion>
+  <Name>loongpen</Name>
+  <Description>PPT 放映批注页码桥：把 WPS 真实页码与放映态推送给 loongpen</Description>
+</JsPlugin>

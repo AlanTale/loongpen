@@ -1,0 +1,32 @@
+#!/bin/sh
+# prerm —— 卸载前脚本
+set -e
+
+# 升级（dpkg -i 覆盖安装）不执行任何停服/杀进程动作：
+#   - 正在上课的批注只在内存里，强杀进程会整场清空；
+#   - --global disable 会永久关闭 postinst 说明中的崩溃自愈能力，而升级后
+#     不会自动重新启用，等于把管理员配置的 Restart=on-failure 弄丢。
+# 卸载/清除（remove/purge）才需要停服并清理软链接。
+case "${1:-}" in
+    upgrade|abort-upgrade)
+        exit 0
+        ;;
+esac
+
+# 关闭 postinst 设置的全局启用（/etc/systemd/user/ 下的软链接不属于包文件，
+# dpkg 不会自动删除，必须显式清理，否则残留指向已删单元的空链接）
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl --global disable loongpen.service 2>/dev/null || true
+fi
+
+# 若用户单独启用了个人 systemd 用户服务则停用（忽略失败）
+systemctl --user stop loongpen.service 2>/dev/null || true
+systemctl --user disable loongpen.service 2>/dev/null || true
+
+# 兜底：root 执行 dpkg 时上述 --user 只作用于 root 实例，目标用户的服务停不掉；
+# 仅针对实际运行 loongpen 的用户逐个杀进程，避免无差别 pkill 波及系统上全部用户
+for u in $(ps -o user= -C loongpen 2>/dev/null | sort -u); do
+    pkill -u "$u" -x loongpen 2>/dev/null || true
+done
+
+exit 0

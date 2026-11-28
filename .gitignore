@@ -1,0 +1,38 @@
+# —— 构建产物 ——
+loongpen/build/
+build/
+CMakeCache.txt
+CMakeFiles/
+*.o
+*.a
+*.so
+*.so.*
+
+# —— 打包产物（由 Release 发布，不进入仓库）——
+loongpen/packaging/*.deb
+loongpen/packaging/*.deb.bak
+
+# —— 运行时 / 测试产物 ——
+.trae/test/logs/
+*.log
+
+# —— 体积大或与源码无关的本地目录 ——
+# pen/ 是第三方触摸驱动安装包（约 1.1GB），不随本仓库分发
+pen/
+.screenshots/
+.tmp_axo/
+.trae-html-share-packages/
+
+# —— 内部过程文档与本地工具配置（不对外）——
+.trae/specs/
+.trae/documents/
+.trae/renders/
+.trae/rules/
+.trae/mcp.json
+
+# —— 编辑器 / 系统 ——
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp

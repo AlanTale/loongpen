@@ -1,0 +1,30 @@
+#!/bin/sh
+# postinst —— 安装后脚本
+set -e
+
+# 刷新图标缓存与桌面数据库：dpkg 只负责落盘，不更新 hicolor 的
+# icon-theme.cache / mimeinfo.cache。麒麟 UKUI 开始菜单会读这份缓存，不刷新时
+# 新装的 loongpen.png 可能仍显示为空白通用图标，直到注销或手动刷新。
+# 工具缺失（精简系统）不算安装失败，故全部吞掉错误。
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
+fi
+if command -v update-desktop-database >/dev/null 2>&1; then
+    # 不加 -q：部分发行版（含较老的 desktop-file-utils）不支持该选项，
+    # 带上会让命令直接报错、菜单数据库反而不刷新；默认即静默输出。
+    update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+fi
+
+# 登录自启由包内的 /etc/xdg/autostart/loongpen.desktop 提供：纯数据文件，
+# dpkg 落盘即生效，本脚本不需要做任何事。
+#
+# 为什么不在这里再 systemctl --global enable 一遍 systemd 用户单元：
+# 那会让登录时出现两条启动路径同时拉起进程，后到者走单实例锁分支并
+# 静默退出（不再弹旧的"已在后台运行"提示卡）。因此二者只启用其一。
+#
+# 需要崩溃自愈（Restart=on-failure）而非登录自启时，由管理员二选一：
+#   systemctl --global enable loongpen.service   # 并移除 /etc/xdg/autostart/loongpen.desktop
+echo "loongpen 安装完成：登录桌面后自动驻留（托盘图标），WPS 全屏放映时自动出现批注侧边栏。"
+echo "手动启动或排错：LOONGPEN_DEBUG=1 /usr/bin/loongpen"
+
+exit 0

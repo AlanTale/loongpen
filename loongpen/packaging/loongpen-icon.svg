@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- loongpen 应用图标：白底圆角方块 + 深蓝软笔书写弧线 -->
+  <rect x="8" y="8" width="112" height="112" rx="24" fill="#FFFFFF" stroke="#1A4B8C" stroke-width="4"/>
+  <!-- 笔杆（斜置） -->
+  <g stroke="#1A4B8C" stroke-width="7" stroke-linecap="round" fill="none">
+    <line x1="86" y1="30" x2="52" y2="72"/>
+    <line x1="96" y1="40" x2="62" y2="82"/>
+    <line x1="86" y1="30" x2="96" y2="40"/>
+  </g>
+  <!-- 笔尖三角 -->
+  <path d="M 52 72 L 40 92 L 62 82 Z" fill="#1A4B8C"/>
+  <!-- 书写笔迹弧线 -->
+  <path d="M 24 100 Q 56 114 104 96" stroke="#1A4B8C" stroke-width="6"
+        stroke-linecap="round" fill="none"/>
+</svg>

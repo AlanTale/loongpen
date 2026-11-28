@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<!--
+  index.html —— loongpen 的 WPS 演示加载项**入口网页**。
+
+  官方 wpsjs 的 wpp（演示、无框架）模板同样以本文件作为入口，并在文件内注明
+  「这个文件是 wps 加载项的入口文件，wps 在启动时加载这个文件」。
+  入口页用普通同步 script 引入 main.js：不要改成 defer/async/type=module，
+  否则 WPS 解析 ribbon.xml 时功能区回调可能尚未定义。
+-->
+<html>
+<meta charset="utf-8">
+<script type="text/javascript" src="./main.js"></script>
+</html>

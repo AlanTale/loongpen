@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  ribbon.xml —— WPS 演示加载项的功能区定义
+
+  说明：WPS 加载项启动时会解析本文件生成自定义功能区。本项目**不需要任何
+  界面入口**（老师不应在 WPS 里看到多余的东西），因此该选项卡通过
+  getVisible="OnGetTabVisible" 回调隐藏（main.js 返回 false）。
+  若某版本不支持 getVisible，则会在 WPS 演示的功能区出现一个
+  「loongpen」选项卡 —— 不影响功能，仅多一个入口。
+
+  type=wpp：本加载项只注册到「演示」组件（与 loongpen 的放映批注场景一致）。
+-->
+<customUI xmlns="http://schemas.microsoft.com/office/2006/01/customui"
+          onLoad="OnAddinLoad">
+  <ribbon startFromScratch="false">
+    <tabs>
+      <!-- visible="false" 是静态兜底：个别 WPS 版本不执行 tab 上的 getVisible
+           回调，仅靠它仍会把选项卡显示出来。两者同时生效时结果一致（隐藏）。 -->
+      <tab id="loongpenBridgeTab" label="loongpen"
+           visible="false" getVisible="OnGetTabVisible">
+        <group id="loongpenBridgeGroup" label="页码桥">
+          <button id="loongpenBridgeBtn"
+                  label="桥状态"
+                  onAction="OnBridgeStatusAction"
+                  getEnabled="OnBridgeStatusEnabled"/>
+        </group>
+      </tab>
+    </tabs>
+  </ribbon>
+</customUI>
