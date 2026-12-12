@@ -33,52 +33,34 @@ constexpr qreal kEraseMinDistPx      = 3.0;   // 橡皮路径分段最小步进�
 constexpr qreal kFilterRefPx         = 4.0;   // 抑抖滤波参考位移：位移达该值时完全跟随
 constexpr qreal kFilterMinAlpha      = 0.50;  // 最平滑时的跟随系数（越小越平滑、滞后越大）
 
-// —— 软笔速度模型（普通触摸屏无压感，宽度全部由速度模拟）——
-// 纯速度映射：起笔满宽，之后宽度平滑跟随"归一化书写速度"，速度回落即回满宽。
-// 不再按累计路径长度单向收细（旧模型每 px 累积收细，中速稳态仍在 0.89，
-// 长笔画才会慢慢变细，视觉上接近恒宽的圆头马克笔）。
-// 速度阈值按放映客户区对角线归一化：同一书写力度在 1080p / 4K 大屏上粗细一致。
-// —— 软笔宽度模型（对齐鸿合 HiteTouchPro 8.3.3 的 HHStrokesVaryWidthTime）——
-// 速度 v = 逻辑位移 / 事件间隔（逻辑px/ms），宽度在 [Wmin, W] 之间线性插值：
-//   Wmin = max(W/3, 3)
-//   k    = 1 - v / 3.5
-//   w    = k*(W - Wmin) + Wmin
-// 再对"宽度比例"做 5 点加权平滑（当前值权重 5、历史各 1）。
-// 常量取自 StroudesAlgorithm.dll：velocityToWidth(0x10019330) 与
-// HHStrokesVaryWidthTime 默认构造(0x10018030，this+0x80 = 3.5)。
-constexpr qreal kHHSpeedMaxPxMs     = 3.5;   // 速度上限（逻辑px/ms）
-constexpr qreal kHHMinWidthPx       = 3.0;   // 绝对最小宽度（逻辑px）
-constexpr qreal kHHWidthDivisor     = 3.0;   // 最小宽度 = max(W/3, 3)
-constexpr qreal kHHMinSamplePx      = 0.1;   // 采样最小距离（逻辑px）
-constexpr qreal kHHSmoothCurWeight  = 5.0;   // 平滑：当前值权重
-constexpr int   kHHSmoothPrevCount  = 5;     // 平滑：历史点个数（各权重 1）
-constexpr qreal kHHTaperWindowMs    = 100.0; // 回锋时间窗（ms）
-constexpr qreal kHHTaperRatio       = 0.05;  // 回锋长度距离系数
-constexpr qreal kHHTaperMinPx       = 0.1;   // 回锋长度下限（逻辑px）
-constexpr qreal kHHTaperHalfWidth   = 0.5;   // 回锋长度上限 = 0.5*W
-constexpr qreal kHHTaperStepPx      = 0.1;   // 回锋采样步长（逻辑px）
-constexpr qreal kSoftEndMinRatio    = 0.0;   // 收笔尖的最小权重（鸿合回锋收到 0）
-constexpr qreal kSoftRealPressureMin = 0.10; // 真实压感下限：低于 0.05 会被渲染层判成
-                                             // 收锋尖（每个 chunk 末点都被削尖 → 锯齿）
+// —— 软笔（笔型 2）：末尾时间窗回锋（鸿合 HHStrokesVaryWidthBackwardTime）——
+// 真正的软笔实现不在采集层，而在 StrokesAlgorithm.dll 的
+// HHStrokesVaryWidthBackwardTime（笔型 2 = createFitStroke(2)）：
+//   · 行笔恒为满宽（权重 1.0），线的大部分位置宽度固定；
+//   · 只有末尾收锋：endCreate/prepareBackwardPath(0x10015eb0) 从末点向前
+//     累计"时间差 <= this+0xb0(=100.0ms)"的点，得到回锋窗口；
+//   · 窗口内按累计弧长把半宽从 0.5W 线性降到 0.25W
+//     （setPointsPressureInfo：pressure = 半宽*2/W，即 1.0 → 0.5，半宽圆头）；
+//   · 窗口内累计弧长 <= 1e-6 → 不生成回锋（末尾停留 → 满宽钝圆头）；
+//   · 起笔圆半径 = W/10（startCreate 0x10013680 的 addEllipse(width/10)），
+//     即直径 0.2W，随后第一个移动点作为窗口起点回到满宽。
+// 由此快写尾迹长（100ms 走的距离长）、慢写尾迹短、末尾停留则钝圆。
+constexpr qreal kHHMinSamplePx        = 0.1;   // 采样最小距离（硬笔/软笔共用，鸿合 0.1）
+constexpr double kHHBackwardWindowMs  = 100.0; // 回锋时间窗（鸿合 this+0xb0）
+constexpr qreal kHHTailWidthRatio     = 0.5;   // 末点权重（1.0 → 0.5，半宽圆头）
+constexpr qreal kHHStartDiameterRatio = 0.2;   // 起笔圆直径 / 笔宽（半径 W/10）
 
-constexpr qreal kNominalEventMs     = 8.0;   // 时间戳缺失时的名义事件间隔
 // 笔尖补偿的最小事件步长（逻辑px）：低于该步长时半段滞后仅 1~2px，
 // 不值得为它引入与下一段的抗锯齿边缘叠加；超过时才画"补偿尾巴"到最新点。
-constexpr qreal kTipCompMinStepPx   = 4.0;
+// 阈值对齐鸿合 HHStrokesFixWidth::creating（笔型 1/2 共用）：相邻点距 >=7.0
+// 走 creatingExtend，<7.0 走 creatingContract。
+constexpr qreal kTipCompMinStepPx   = 7.0;
+// 收笔最小段长（逻辑px）：释放点与上一采样点距离小于该值时不追加末点
+//（鸿合 FixWidthFill/VaryWidthBackwardTime::endCreate 的 1.0 判定）。
+constexpr qreal kHHReleaseMinPx     = 1.0;
 } // namespace
 
-// 鸿合 8.3.3：速度 → 宽度比例（0~1）。v 为逻辑px/ms，baseWidth 为基础笔宽。
-// 与 HHStrokesVaryWidthTime::velocityToWidth 等价：
-//   Wmin = max(W/3, 3)，k = 1 - v/3.5，w = k*(W - Wmin) + Wmin。
-static qreal hhWidthRatio(qreal v, qreal baseWidth)
-{
-    const qreal w = qMax(baseWidth, 1e-6);
-    const qreal wMin = qMax(w / 3.0, 3.0);
-    const qreal k = qBound(0.0, 1.0 - v / 3.5, 1.0);
-    const qreal width = k * (w - wMin) + wMin;
-    const qreal floorRatio = qMin(1.0, wMin / w);
-    return qBound(floorRatio, width / w, 1.0);
-}
+// 软笔行笔恒为满宽 1.0，仅末尾 100ms 时间窗内收锋；硬笔恒为满宽 1.0。
 
 // ==========================================================================
 // 构造 / 配置
@@ -292,19 +274,11 @@ void InkInputHandlerImpl::onTouchEvent(QTouchEvent* event)
 
     for (const QEventPoint& pt : event->points()) {
         // 压感通道：只采纳【触控笔】上报的压力。普通触摸屏的 pressure 多为
-        // 接触面积推算的伪值，采信会破坏硬笔恒宽与软笔速度模型，故仍按 1.0。
-        const qreal devPressure = pt.pressure();
-        // Qt 6.2（目标机随包 Qt）的 QEventPoint 没有 pointerType()，
-        // 经其 device() 取指针类型；未知设备按非触控笔处理（走速度模拟）。
-        const QPointingDevice* dev = pt.device();
-        const QPointingDevice::PointerType ptrType =
-            dev ? dev->pointerType() : QPointingDevice::PointerType::Unknown;
-        const bool stylus = ptrType == QPointingDevice::PointerType::Pen
-                            || ptrType == QPointingDevice::PointerType::Eraser;
-        const bool realPressure = stylus && devPressure > 0.0;
-        const qreal pressure = realPressure
-                                   ? qBound(kSoftRealPressureMin, devPressure, 1.0)
-                                   : 1.0;
+        // 接触面积推算的伪值，采信会破坏硬笔恒宽与软笔满宽行笔，故仍按 1.0。
+        // 笔型 2 的宽度不取压力（鸿合 setPointsPressureInfo 强制满宽），
+        // 因此这里不再读取设备压力，统一按 1.0 传入。
+        const qreal pressure = 1.0;
+        const bool realPressure = false;
         const quint64 timestampMs = pt.timestamp();
         switch (pt.state()) {
         case QEventPoint::State::Pressed:
@@ -373,12 +347,15 @@ void InkInputHandlerImpl::beginStroke(int id, const QPointF& globalPos, qreal pr
         st.baseWidth = m_settings ? m_settings->penWidth() : 5.0;
         st.color = m_settings ? m_settings->penColor() : QColor(0xE6, 0x00, 0x00);
         st.strokeId = m_nextStrokeId++;   // 全局唯一：触点 id 复用不会串到旧笔迹
-        st.useRealPressure = useRealPressure && st.kind == PenKind::Soft;
-        // 起笔权重：软笔有真实压感时取设备压力（带下限，防止被渲染层误判成
-        // 收锋尖），否则满宽（"开头就是粗的"）；硬笔恒 1.0。
-        const qreal pressWeight =
-            st.useRealPressure ? qBound(kSoftRealPressureMin, pressure, 1.0) : 1.0;
-        const InkPoint p0{st.pressNorm, pressWeight};
+        st.useRealPressure = false;   // 触屏/鼠标无压感，走固定权重模型
+        // 起笔：硬笔满宽 1.0；软笔起笔圆直径 = 0.2W（鸿合 startCreate 的
+        // addEllipse 半径 W/10），第一个移动点成为回锋窗口起点后回到满宽。
+        InkPoint p0{st.pressNorm, 1.0};
+        if (st.kind == PenKind::Soft) {
+            p0.pressure = kHHStartDiameterRatio;
+            st.pointMs.append(timestampMs);
+            st.softTaperFrom = 0;
+        }
         st.smoothed.append(p0);   // 平滑点列以按下圆点开头
         st.lastEmitted = p0;
         st.rawPrev = p0;
@@ -387,11 +364,6 @@ void InkInputHandlerImpl::beginStroke(int id, const QPointF& globalPos, qreal pr
                             // 笔迹尾部被拉出一条指向左上角的杂线
         st.filtPos = st.pressNorm;   // 抑抖滤波状态从按下点起步
         st.rawCount = 1;
-        // 软笔速度/宽度状态（硬笔不使用，但初始化无害）
-        st.lastEventMs = timestampMs;
-        st.softWeight = 1.0;
-        st.arcS.append(0.0);
-        st.pointMs.append(timestampMs);
         submitSegment(st, QVector<InkPoint>{p0});   // 单点 → 圆点（轻点也画点）
     } else {
         st.lastEraseNorm = st.pressNorm;
@@ -449,11 +421,9 @@ void InkInputHandlerImpl::endStroke(int id, const QPointF& globalPos, qreal pres
     ActiveStroke& st = *it;
     const QPointF npos = toNormalized(globalPos);
     if (st.role == Role::Pen) {
-        // 鸿合回锋按"末 100ms 时间窗"取点，不做抬笔前的速度衰减。
-        // 把抬笔时间写入状态，供 applySoftEndTaper 判定回锋窗口。
-        if (timestampMs > 0)
-            st.lastEventMs = timestampMs;
-        finishPenStroke(st, InkPoint{npos, pressure});   // 结束笔迹写入 InkStore
+        // 抬笔时间参与软笔回锋窗口：停留后抬手（时间差大）→ 窗口内几乎无
+        // 位移 → 不收锋，末点保持满宽（钝圆头，对应鸿合实测图三）。
+        finishPenStroke(st, InkPoint{npos, pressure}, timestampMs);
     } else {
         submitEraseSegment(st, npos);   // 橡皮分段已实时回写 InkStore，无需再入库
         clearEraserCursor(id);          // 抬起：隐藏预览圆（须在 erase(it) 前，st 随后失效）
@@ -482,28 +452,17 @@ void InkInputHandlerImpl::appendPenMove(ActiveStroke& st, const InkPoint& cur,
     //    注意：滤波只作用于位置，不参与速度估计（见下）。
     InkPoint filtered = filterPoint(st, cur.pos, cur.pressure);
 
-    // 2) 降采样阈值对齐鸿合 creating：0.1 逻辑px（换算到物理px 比较）。
+    // 2) 降采样：硬笔/软笔均为 0.1 逻辑px（鸿合 creating 的 0.1 判定）。
+    //    软笔不再用 2px 采样：回锋窗口按时间窗取点，采样过稀会让窗口内
+    //    的点数不足，尾部收窄变形成折线。
     const qreal ds = BezierSmoother::distPx(st.lastAcceptedRaw, cur.pos, phys);
     const qreal dpr = m_dpr > 0.0 ? m_dpr : 1.0;
     if (ds < kHHMinSamplePx * dpr)
         return;
     st.lastAcceptedRaw = cur.pos;
 
-    // 3) 宽度权重写进 InkPoint.pressure，渲染层与翻页重建共用同一份数据。
-    //    两条通道，均走鸿合的 5 点加权平滑：
-    //      a) 触控笔真实压力 → 压力值直接作为宽度比例（VaryWidthPressure）；
-    //      b) 触摸/鼠标无压感 → 速度→宽度公式（VaryWidthTime）。
-    if (st.kind == PenKind::Soft) {
-        if (st.useRealPressure) {
-            const qreal p = qBound(kSoftRealPressureMin, cur.pressure, 1.0);
-            filtered.pressure = smoothWeight(st, p);
-            evolveSoftWeight(st, ds, timestampMs);   // 仅推进时间戳/速度状态
-        } else {
-            filtered.pressure = evolveSoftWeight(st, ds, timestampMs);
-        }
-    } else {
-        filtered.pressure = 1.0;
-    }
+    // 3) 行笔权重恒为满宽；软笔只在末尾时间窗内收锋（applyBackwardTaper 改写）。
+    filtered.pressure = 1.0;
 
     // 4) 增量平滑：只采样新增的贝塞尔段
     QVector<InkPoint> samples;
@@ -523,9 +482,34 @@ void InkInputHandlerImpl::appendPenMove(ActiveStroke& st, const InkPoint& cur,
     // 重叠会互相抵消，在折返段上形成镂空。
     if (st.hasTipTail) {
         st.smoothed.removeLast();
-        if (!st.arcS.isEmpty())
-            st.arcS.removeLast();
+        if (!st.pointMs.isEmpty())
+            st.pointMs.removeLast();
         st.hasTipTail = false;
+    }
+
+    const InkPoint segEnd = samples.last();
+
+    if (st.kind == PenKind::Soft) {
+        // 软笔：整段替换尾部而非追加。回锋窗口会持续改写最近 100ms 内
+        // 已提交点的权重（窗口前移时旧点恢复满宽、新点进入窗口收窄），
+        // 增量追加无法表达这种改写。
+        // 因此不走笔尖补偿尾巴：末点就是当前滤波点，替换后立即显示。
+        for (const InkPoint& p : samples)
+            appendSoftSample(st, p, phys, timestampMs);
+        const int endIdx = st.smoothed.size() - 1;
+        const int winStart = applyBackwardTaper(st);
+        // 替换起点取"上次窗口起点"与"本次窗口起点"的较小者：正常情况下二者
+        // 相同或本次更大；时间戳乱序使窗口回退时，必须从更早处重新提交，
+        // 否则被改回满宽的点只会更新矢量、实时像素保持不变。
+        const int from = qBound(0, qMin(st.softTaperFrom, winStart), endIdx);
+        submitSegment(st, st.smoothed.mid(from, endIdx - from + 1), from);
+        st.lastEmitted = st.smoothed.last();
+        st.softTaperFrom = winStart;
+
+        st.rawPrev2 = st.rawPrev;
+        st.rawPrev = filtered;
+        ++st.rawCount;
+        return;
     }
 
     // 笔尖补偿：中点法每段只画到 mid(p1,p2)，最新采样点本身永不落笔 ——
@@ -536,27 +520,15 @@ void InkInputHandlerImpl::appendPenMove(ActiveStroke& st, const InkPoint& cur,
     // 衔接点保持为本段原本的末点（mid），下一段曲线从它起笔，不会出现回退线。
     //
     // 仅在"步长大到肉眼可辨"时补偿：补偿尾巴与下一段会重叠填充，在抗锯齿
-    // 边缘留下一次额外覆盖率叠加（R5 周期性叠加检测）。慢写（每事件 <4 逻辑px）
-    // 的滞后本来只有 1~2px，不值得用画质换；快写时滞后达到十余像素，必须补偿。
-    const bool tipCompensate = ds >= kTipCompMinStepPx * (m_dpr > 0.0 ? m_dpr : 1.0);
-    const InkPoint segEnd = samples.last();
+    // 边缘留下一次额外覆盖率叠加（R5 周期性叠加检测）。慢写（每事件 <7 逻辑px）
+    // 的滞后本来只有 1~3px，不值得用画质换；快写时滞后达到十余像素，必须补偿。
+    const bool tipCompensate = ds >= kTipCompMinStepPx * dpr;
     if (tipCompensate)
         samples.append(filtered);
 
-    // 软笔与硬笔统一：所有平滑点【立即提交】，不再扣留任何点。
-    // 收锋所需的尾段权重回改在抬笔时进行，其像素由 EndStroke 的限定区域
-    // 重绘修正（只清很小的收锋窗口，不会出现"清大区漏重绘"造成的虚线）。
-    if (st.kind == PenKind::Soft) {
-        const int before = st.smoothed.size();
-        for (const InkPoint& p : samples)
-            appendSoftSample(st, p, phys);
-        // 零长度重复点会被 appendSoftSample 丢弃：只有真的追加了尾巴才置位，
-        // 否则下一次 removeLast 会误删本段合法的末点
-        st.hasTipTail = tipCompensate && st.smoothed.size() > before;
-    } else {
-        st.smoothed += samples;
-        st.hasTipTail = tipCompensate;
-    }
+    // 硬笔：所有平滑点立即提交，宽度恒 1.0。
+    st.smoothed += samples;
+    st.hasTipTail = tipCompensate;
     QVector<InkPoint> chunk;
     chunk.reserve(samples.size() + 1);
     chunk.append(st.lastEmitted);   // 与上一段首尾相接，保证连线连续
@@ -569,16 +541,17 @@ void InkInputHandlerImpl::appendPenMove(ActiveStroke& st, const InkPoint& cur,
     ++st.rawCount;
 }
 
-void InkInputHandlerImpl::finishPenStroke(ActiveStroke& st, const InkPoint& release)
+void InkInputHandlerImpl::finishPenStroke(ActiveStroke& st, const InkPoint& release,
+                                         quint64 timestampMs)
 {
-    QVector<InkPoint> taperWindow;   // 收锋回改的点（非空 → 抬笔需重绘该区域）
+    QVector<InkPoint> taperWindow;   // 末段权重回改的点（非空 → 抬笔需重绘该区域）
     // 末尾的笔尖补偿尾巴只是实时预览：入库前摘掉，保证矢量点列严格单调。
     // 它的像素由抬笔重绘窗口覆盖（下面把最后真实位置并入窗口包围盒）。
     const bool hadTipTail = st.hasTipTail;
     if (hadTipTail) {
         st.smoothed.removeLast();
-        if (!st.arcS.isEmpty())
-            st.arcS.removeLast();
+        if (!st.pointMs.isEmpty())
+            st.pointMs.removeLast();
         st.hasTipTail = false;
     }
     if (m_worker && !m_clientRect.isEmpty()) {
@@ -586,6 +559,7 @@ void InkInputHandlerImpl::finishPenStroke(ActiveStroke& st, const InkPoint& rele
         // 释放点不做抑抖滤波：滤波后的轨迹相对真实落点存在最多约 0.7×位移的滞后，
         // 短笔画（点、顿笔、短横）会被明显截短。端点必须落在用户抬笔的位置，
         // 最后一段的轻微抖动可接受。
+        const qreal dprNow = m_dpr > 0.0 ? m_dpr : 1.0;
 
         if (st.smoothed.size() == 1) {
             // 轻点：press+release 距离 <3px → 保留按下时已画的圆点笔迹
@@ -595,220 +569,145 @@ void InkInputHandlerImpl::finishPenStroke(ActiveStroke& st, const InkPoint& rele
                 return;
             }
             // 漂移（中间点全被降采样）：补一段直线连到释放点。
-            // 这段先按"当前权重"提交（立即可见），随后由收锋逻辑回改释放点权重，
-            // 像素交给抬笔的限定区域重绘。
+            // 宽度保持满宽：鸿合只有 startCreate 的起笔圆是 W/10 半径，
+            // creating 阶段产生的点一律满宽（本笔没有足够点算回锋窗口）。
             InkPoint r = release;
-            r.pressure = (st.kind == PenKind::Soft)
-                             ? (st.useRealPressure
-                                    ? qBound(kSoftRealPressureMin, release.pressure, 1.0)
-                                    : st.softWeight)
-                             : 1.0;
+            r.pressure = 1.0;
             submitSegment(st, QVector<InkPoint>{st.lastEmitted, r});
-            if (st.kind == PenKind::Soft) {
-                appendSoftSample(st, r, phys);
-                st.lastEmitted = r;
-                if (applySoftEndTaper(st))
-                    taperWindow = st.smoothed.mid(softTaperWindowStart(st));
-            } else {
+            if (st.kind == PenKind::Soft)
+                appendSoftSample(st, r, phys, timestampMs);
+            else
                 st.smoothed.append(r);
-            }
+            st.lastEmitted = r;
             writeStrokeToStore(st);
-            submitEndStroke(st, taperWindow);
+            submitEndStroke(st);
             return;
         }
 
-        // 常规收尾：最后一段贝塞尔（以释放点为终点）+ 释放点连线
-        QVector<InkPoint> samples;
-        if (st.rawCount >= 2)
-            samples = BezierSmoother::smoothSegment(st.rawPrev2, st.rawPrev, release, phys);
-        // 释放点权重：硬笔恒 1.0（抬笔点绝不能被设备压力"压细"），
-        // 软笔取真实压力或当前速度权重占位（收锋后再统一回改）。
-        const qreal releaseWeight =
-            (st.useRealPressure && st.kind == PenKind::Soft)
-                ? qBound(kSoftRealPressureMin, release.pressure, 1.0)
-                : ((st.kind == PenKind::Soft) ? st.softWeight : 1.0);
         if (st.kind == PenKind::Soft) {
-            for (const InkPoint& p : samples)
-                appendSoftSample(st, p, phys);
-            InkPoint r = release;
-            r.pressure = releaseWeight;
-            appendSoftSample(st, r, phys);
-        } else {
+            // 软笔：释放点按鸿合 endCreate 的 1.0 判定追加。
+            // 末尾是否收锋、收多长，完全由"末点向前 100ms 时间窗"决定：
+            //   快写 → 窗口内行程长 → 长收尾（图一）；
+            //   慢写 → 窗口内行程短 → 短收尾（图二）；
+            //   末尾停留 → 抬手时间把窗口推后，窗口内几乎无位移 → 不收锋（图三）。
+            const quint64 relMs =
+                timestampMs > 0
+                    ? timestampMs
+                    : (st.pointMs.isEmpty() ? 0 : st.pointMs.last() + 8);
+            const qreal releaseDistPx =
+                BezierSmoother::distPx(st.lastAcceptedRaw, release.pos, phys) / dprNow;
+            if (releaseDistPx >= kHHReleaseMinPx) {
+                // 只补释放点本身（鸿合 endCreate 的语义）。不能像硬笔那样补
+                // 一段贝塞尔插值点：这些点的时刻都是"抬手瞬间"，会让末尾停留
+                // 被稀释成"窗口内有位移"，收不出钝圆头。
+                appendSoftSample(st, InkPoint{release.pos, 1.0}, phys, relMs);
+            }
+            const int endIdx = st.smoothed.size() - 1;
+            const int from = qBound(0, qMin(st.softTaperFrom, endIdx), endIdx);
+            applyBackwardTaper(st);
+            submitSegment(st, st.smoothed.mid(from, endIdx - from + 1), from);
+            st.lastEmitted = st.smoothed.last();
+            writeStrokeToStore(st);
+            // 抬笔兜底：按整笔包围盒清区，并从入库矢量整笔重绘一次。
+            // 书写中的尾段替换是增量任务，若渲染线程积压/索引错位漏帧，
+            // 这里一次性纠正，保证最终像素与矢量严格一致（一笔一次，成本可接受）。
+            submitEndStroke(st, st.smoothed);
+            return;
+        }
+
+        // 硬笔：释放点与末点距离 <1px 不追加（鸿合 endCreate 的 1.0 判定）。
+        // 用 lastAcceptedRaw（原始点）而非 rawPrev（滤波点），避免滤波滞后误判。
+        const qreal releaseDistPx =
+            BezierSmoother::distPx(st.lastAcceptedRaw, release.pos, phys) / dprNow;
+        if (releaseDistPx >= kHHReleaseMinPx) {
+            QVector<InkPoint> samples;
+            if (st.rawCount >= 2)
+                samples = BezierSmoother::smoothSegment(st.rawPrev2, st.rawPrev, release, phys);
             st.smoothed += samples;
             st.smoothed.append(InkPoint{release.pos, 1.0});
-        }
-        // 释放段立即提交：抬笔瞬间笔迹不断尾（收锋前先按当前权重画出来）
-        QVector<InkPoint> chunk;
-        chunk.reserve(samples.size() + 2);
-        chunk.append(st.lastEmitted);
-        chunk += samples;
-        chunk.append(st.smoothed.last());   // 软/硬笔都以入库末点为尾（硬笔权重=1.0）
-        submitSegment(st, chunk);
-        st.lastEmitted = chunk.last();
-
-        if (st.kind == PenKind::Soft) {
-            if (applySoftEndTaper(st))
-                taperWindow = st.smoothed.mid(softTaperWindowStart(st));
+            // 释放段立即提交：抬笔瞬间笔迹不断尾
+            QVector<InkPoint> chunk;
+            chunk.reserve(samples.size() + 2);
+            chunk.append(st.lastEmitted);
+            chunk += samples;
+            chunk.append(st.smoothed.last());
+            submitSegment(st, chunk);
+            st.lastEmitted = chunk.last();
         }
     }
     writeStrokeToStore(st);
     // 笔尖补偿尾巴的预览像素不在矢量里：把最后真实位置并入重绘窗口包围盒，
-    // 抬笔时随收锋窗口一起清掉并按入库矢量重画（否则会留下一小段"幽灵"笔尖）。
+    // 抬笔时清掉并按入库矢量重画（否则会留下一小段"幽灵"笔尖）。
     if (hadTipTail)
         taperWindow.append(InkPoint{st.lastRawPos, 1.0});
-    // 收锋回改了窗口内点的宽度：只清这个很小的包围盒后按已入库矢量重绘。
     submitEndStroke(st, taperWindow);
 }
 
 // ==========================================================================
-// 软笔宽度模型
+// 软笔末尾时间窗回锋
 // ==========================================================================
 
-qreal InkInputHandlerImpl::smoothWeight(const ActiveStroke& st, qreal raw) const
-{
-    // 鸿合 getSmoothPressure：当前值权重 5，前 5 个点各权重 1（权重数组默认全 1）。
-    qreal sum = raw * kHHSmoothCurWeight;
-    qreal weightSum = kHHSmoothCurWeight;
-    const int n = st.smoothed.size();
-    const int from = qMax(0, n - kHHSmoothPrevCount);
-    for (int i = from; i < n; ++i) {
-        sum += st.smoothed[i].pressure;
-        weightSum += 1.0;
-    }
-    return qBound(0.0, sum / weightSum, 1.0);
-}
-
-qreal InkInputHandlerImpl::evolveSoftWeight(ActiveStroke& st, qreal dsPx,
-                                            quint64 timestampMs)
-{
-    // 事件间隔：优先事件时间戳；平台不提供（或重复）时按名义 8ms 兜底。
-    qreal dtMs = kNominalEventMs;
-    if (timestampMs > 0 && st.lastEventMs > 0 && timestampMs > st.lastEventMs)
-        dtMs = qreal(timestampMs - st.lastEventMs);
-    dtMs = qBound(1.0, dtMs, 50.0);   // 合并事件/停顿不能把速度算成 0 或无穷
-    if (timestampMs > 0)
-        st.lastEventMs = timestampMs;
-
-    // 速度按逻辑像素计算（鸿合 creating 用设备/逻辑坐标，不乘 DPR）。
-    const qreal dpr = m_dpr > 0.0 ? m_dpr : 1.0;
-    const qreal dsLogical = dsPx / dpr;
-    const qreal v = dsLogical / dtMs;
-
-    st.speedEma = v;                       // 仅保留给调试日志，不再参与宽度
-    st.pathLenLogical += dsLogical;        // 仅兼容既有字段，不参与宽度
-
-    const qreal raw = hhWidthRatio(v, st.baseWidth);
-    st.softWeight = smoothWeight(st, raw);
-    return st.softWeight;
-}
-
 void InkInputHandlerImpl::appendSoftSample(ActiveStroke& st, const InkPoint& p,
-                                           const QSizeF& phys)
+                                           const QSizeF& phys, quint64 timestampMs)
 {
-    // 零长度重复点（按下/释放重合、TouchCancel 收尾）不重复入列：
-    // 否则 arcS 出现重复弧长，收锋渐变会失真。
+    // 零长度重复点（按下/释放重合、TouchCancel 收尾）不重复入列：它们既不
+    // 贡献弧长也不会改变尾部形状，反而会稀释时间窗内的点距。
     qreal d = 0.0;
     if (!st.smoothed.isEmpty())
         d = BezierSmoother::distPx(st.smoothed.last().pos, p.pos, phys);
     if (st.smoothed.size() >= 2 && d < 1e-3)
         return;
-    const qreal lastLen = st.arcS.isEmpty() ? 0.0 : st.arcS.last();
     st.smoothed.append(p);
-    st.arcS.append(lastLen + d);
-    // 回锋窗口按时间取点，逐点记录到达时间（同一事件内的采样点时间相同）。
-    st.pointMs.append(st.lastEventMs);
+    st.pointMs.append(timestampMs);
 }
 
-// 回锋窗口起点：末尾 kHHTaperWindowMs 时间窗内的第一个点。
-// 鸿合 BackwardTime::prepareBackwardPath 用 100ms 时间窗取点；
-// 本实现用 pointMs 记录每个采样点的到达时间。平台不提供时间戳时
-// 按名义 8ms/点估算窗口点数，保证回锋仍然生效。
-int InkInputHandlerImpl::softTaperWindowStart(const ActiveStroke& st) const
+int InkInputHandlerImpl::applyBackwardTaper(ActiveStroke& st)
 {
-    if (st.smoothed.isEmpty())
-        return 0;
     const int n = st.smoothed.size();
-    int i = n - 1;
-    const bool hasTime = st.pointMs.size() == n && st.pointMs.last() > 0;
-    if (hasTime) {
-        const quint64 endMs = st.pointMs.last();
-        while (i > 0) {
-            const quint64 t = st.pointMs[i - 1];
-            if (t == 0 || endMs <= t || qreal(endMs - t) > kHHTaperWindowMs)
-                break;
-            --i;
-        }
+    if (n <= 0)
+        return 0;
+    // 时间窗：从末点向前收集"时间差 <= 100ms"的点（鸿合 prepareBackwardPath
+    // 0x10015eb0：末点时间 - 当前点时间 > this+0xb0(100.0) 即停止）。
+    const quint64 tLast = st.pointMs.isEmpty() ? 0 : st.pointMs.last();
+    int start = n - 1;
+    while (start > 0 && st.pointMs.size() > start
+           && tLast >= st.pointMs[start - 1]
+           && double(tLast - st.pointMs[start - 1]) <= kHHBackwardWindowMs) {
+        --start;
     }
-    if (i == n - 1) {
-        const int maxPts = qMax(2, int(kHHTaperWindowMs / kNominalEventMs));
-        i = qMax(0, n - maxPts);
-    }
-    return i;
-}
-
-bool InkInputHandlerImpl::applySoftEndTaper(ActiveStroke& st)
-{
-    // 真实压感（对应 VaryWidthPressure）没有回锋实现，抬笔不叠加。
-    if (st.useRealPressure || st.smoothed.size() < 2)
-        return false;
-    const int i0 = softTaperWindowStart(st);
-    if (i0 >= st.smoothed.size() - 1)
-        return false;
+    // 窗口外一律满宽。窗口通常随时间单调前移，只需处理"上次窗口起点 ↔
+    // 本次窗口起点"这段增量（避免每帧 O(整笔)）；时间戳乱序导致窗口回退时，
+    // 同一段循环同样把回退出来的点恢复满宽。
+    const int prevFrom = qBound(0, st.softTaperFrom, n - 1);
+    for (int i = qMin(prevFrom, start); i < qMax(prevFrom, start); ++i)
+        st.smoothed[i].pressure = 1.0;
 
     const QSizeF phys = physSize();
-    if (phys.width() <= 0.0 || phys.height() <= 0.0)
-        return false;
-
-    const qreal dpr = m_dpr > 0.0 ? m_dpr : 1.0;
-    const qreal baseW = qMax(st.baseWidth, 1e-6);
-
-    // 末段距离（逻辑px）与单位方向。
-    const QPointF p1 = st.smoothed.last().pos;
-    const QPointF p0 = st.smoothed[st.smoothed.size() - 2].pos;
-    const qreal dxPx = (p1.x() - p0.x()) * phys.width();
-    const qreal dyPx = (p1.y() - p0.y()) * phys.height();
-    const qreal lenPx = std::hypot(dxPx, dyPx);
-    if (lenPx < 1e-6)
-        return false;
-    const qreal ux = dxPx / lenPx;
-    const qreal uy = dyPx / lenPx;
-
-    // 回锋长度用"窗口内累计距离"（对齐 BackwardTime 的 100ms 时间窗语义）：
-    // 快写时窗口内走过更远，回锋更长；慢写回锋极短。
-    qreal windowDist = 0.0;
-    for (int i = st.smoothed.size() - 1; i > i0; --i) {
-        const QPointF a = st.smoothed[i - 1].pos;
-        const QPointF b = st.smoothed[i].pos;
-        windowDist += std::hypot((b.x() - a.x()) * phys.width(),
-                                 (b.y() - a.y()) * phys.height()) / dpr;
+    // 窗口内累计弧长（与单位无关，只用于比例）。
+    qreal total = 0.0;
+    for (int i = start; i + 1 < n; ++i)
+        total += BezierSmoother::distPx(st.smoothed[i].pos, st.smoothed[i + 1].pos, phys);
+    if (total <= 1e-6) {
+        // 窗口内没有位移（末尾停留）：不生成回锋，整段保持满宽 → 钝圆头。
+        for (int i = start; i < n; ++i)
+            st.smoothed[i].pressure = 1.0;
+        return start;
     }
-    // 鸿合回锋长度：L = min(0.5*W, 0.05*d + 0.1)（逻辑px）。
-    const qreal L = qMin(kHHTaperHalfWidth * baseW,
-                         kHHTaperRatio * windowDist + kHHTaperMinPx);
-    if (L <= kHHTaperStepPx)
-        return false;
-
-    // 从末端沿末段反方向回拖，权重从当前值线性降到 0（渲染层据此收成尖）。
-    // 回退段与主路径同向叠加：渲染层逐段按当前方向取法线，绕向始终一致，
-    // WindingFill 不会因折返互相抵消。
-    const qreal startW = st.smoothed.last().pressure;
-    const qreal endW = kSoftEndMinRatio;
-    const int n = qMax(1, int(std::ceil(L / kHHTaperStepPx)));
-    for (int i = 1; i <= n; ++i) {
-        const qreal t = qreal(i) / qreal(n);
-        const qreal s = L * t;
-        InkPoint q;
-        q.pos = QPointF(p1.x() - ux * s / phys.width(),
-                        p1.y() - uy * s / phys.height());
-        q.pressure = qBound(endW, startW + (endW - startW) * t, 1.0);
-        st.smoothed.append(q);
-        st.pointMs.append(st.lastEventMs);
-        st.arcS.append(st.arcS.isEmpty() ? 0.0 : st.arcS.last() + s);
+    // 窗口起点 1.0 → 末点 0.5（半宽圆头），按累计弧长线性过渡。
+    // 鸿合 setPointsPressureInfo：pressure = 半宽*2/W，窗口起点 0.5W → 1.0，
+    // 末点 0.25W → 0.5。
+    qreal acc = 0.0;
+    st.smoothed[start].pressure = 1.0;
+    for (int i = start + 1; i < n; ++i) {
+        acc += BezierSmoother::distPx(st.smoothed[i - 1].pos, st.smoothed[i].pos, phys);
+        const qreal t = qBound(0.0, acc / total, 1.0);
+        st.smoothed[i].pressure = 1.0 - (1.0 - kHHTailWidthRatio) * t;
     }
-    return true;
+    return start;
 }
 
-void InkInputHandlerImpl::submitSegment(ActiveStroke& st, const QVector<InkPoint>& points)
+void InkInputHandlerImpl::submitSegment(ActiveStroke& st, const QVector<InkPoint>& points,
+                                        int replaceFrom)
 {
     if (!m_worker || points.isEmpty())
         return;
@@ -819,6 +718,7 @@ void InkInputHandlerImpl::submitSegment(ActiveStroke& st, const QVector<InkPoint
     task.baseWidth = st.baseWidth;
     task.strokeId = st.strokeId;
     task.points = points;
+    task.replaceFrom = replaceFrom;
     m_worker->submit(task);
 }
 
@@ -826,7 +726,7 @@ void InkInputHandlerImpl::submitEndStroke(const ActiveStroke& st,
                                           const QVector<InkPoint>& tailPoints)
 {
     // 抬笔收尾：让渲染线程移除活动笔迹；tailPoints 非空时按其包围盒清区并
-    // 从已入库矢量重绘（软笔收锋回改过权重，必须覆盖旧像素）。
+    // 从已入库矢量重绘（软笔末段权重被回锋窗口回改，必须覆盖旧像素）。
     if (!m_worker || st.strokeId <= 0)
         return;
     RenderTask task{};
@@ -889,7 +789,8 @@ InkPoint InkInputHandlerImpl::strokeCancelPoint(const ActiveStroke& st) const
     if (st.kind == PenKind::Soft) {
         InkPoint p = st.rawPrev;
         p.pos = st.lastRawPos;
-        p.pressure = st.softWeight;
+        // 取消收尾不重算回锋窗口：沿用末点当前权重（末尾通常仍是满宽）。
+        p.pressure = st.smoothed.isEmpty() ? 1.0 : st.smoothed.last().pressure;
         return p;
     }
     return st.smoothed.isEmpty() ? st.lastEmitted : st.smoothed.last();
@@ -1001,7 +902,7 @@ void InkInputHandlerImpl::onMouseEvent(QMouseEvent* event)
         return;
 
     const QPointF g = event->globalPosition();
-    const quint64 timestampMs = event->timestamp();   // 鼠标事件同样用于软笔速度模型
+    const quint64 timestampMs = event->timestamp();   // 鼠标事件同样用于软笔回锋时间窗
     switch (event->type()) {
     case QEvent::MouseButtonPress:
         if (m_mousePenActive || m_mouseEraseActive)

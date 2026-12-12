@@ -42,6 +42,7 @@ core() {
     run lp-ink-unit.sh
     run lp-ribbon-check.sh
     run lp-softpen-profile.sh
+    run lp-update-unit.sh
     run lp-settings-smoke.sh
 }
 

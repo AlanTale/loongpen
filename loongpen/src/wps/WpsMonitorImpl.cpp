@@ -519,7 +519,6 @@ void WpsMonitorImpl::onDBusQueryFinished(int tag, bool ok, const QVariant& value
     const int page = value.toInt(&convOk);
     // 合法性钳位：负值/超大值（伪造回包、异常属性）直接丢弃
     if (convOk && page >= 0 && page <= kMaxPageNo) {
-        m_lastPageUpdateMs = nowMs();
         // 语义闸门：只有物理页语义的属性才可作权威页码。若 WPS 只暴露
         // 步进语义属性（PageIndex 之类，播一次动画就 +1），采纳它等于
         // 又把动画当成翻页 —— 宁可判为"无 D-Bus 页码来源"（严格模式）。
@@ -534,6 +533,10 @@ void WpsMonitorImpl::onDBusQueryFinished(int tag, bool ok, const QVariant& value
             }
             return;
         }
+        // 只记录"真正可采纳"的回包时刻：先记时间会让一个随后被语义闸门
+        // 拒绝的回包把 m_lastPageUpdateMs 推新，导致下一次合法回包被误判为
+        // 陈旧而丢弃（页码短暂停住）。
+        m_lastPageUpdateMs = nowMs();
         // 日志只在值变化时打，避免 300ms 节拍刷屏
         if (page != m_lastDBusPageLogged) {
             m_lastDBusPageLogged = page;

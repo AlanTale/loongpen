@@ -23,6 +23,8 @@ class QTimer;
 
 namespace lp {
 
+class AboutPage;
+
 class SettingsDialog : public QDialog {
     Q_OBJECT
 public:
@@ -35,6 +37,7 @@ public:
     SettingsDialog(SnapshotFn snapshot, RecheckFn recheck,
                    AddonActionFn reinstall, AddonActionFn uninstall,
                    ServiceToggleFn toggleService, QuitFn quit,
+                   UpdateHooks update = {},
                    QWidget* parent = nullptr);
 
     // 立即取一次快照并刷新界面（测试与 showEvent 共用）
@@ -58,10 +61,12 @@ private:
     AddonActionFn m_uninstall;
     ServiceToggleFn m_toggleService;
     QuitFn m_quit;
+    UpdateHooks m_update;
 
     QListWidget* m_nav = nullptr;
     QStackedWidget* m_stack = nullptr;
     QTimer* m_refreshTimer = nullptr;
+    AboutPage* m_aboutPage = nullptr;
 
     QLabel* m_stateDot = nullptr;
     QLabel* m_stateText = nullptr;

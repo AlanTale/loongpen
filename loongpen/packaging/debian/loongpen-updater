@@ -1,0 +1,76 @@
+#!/bin/sh
+# ============================================================================
+# loongpen-updater —— 以管理员身份校验并安装指定的本地 deb（仅供 pkexec 调用）
+#
+# 用法：pkexec /usr/lib/loongpen/loongpen-updater <deb 绝对路径> <sha256>
+#
+# 职责严格限定：
+#   1. 只接受 /var/tmp/loongpen-update/ 下的普通文件（拒绝符号链接/路径穿越）；
+#   2. 文件属主必须是发起授权的用户（PKEXEC_UID，手工以 root 运行时跳过）；
+#   3. 重新计算 SHA-256 与参数比对，不一致直接拒绝；
+#   4. 用 dpkg -i 安装，返回其退出码。
+# 不执行任何其他命令，不解析/转发任何外部输入为命令。
+#
+# 退出码：0 成功 / 1 dpkg 失败 / 2 校验不匹配 / 3 参数或路径非法
+# ============================================================================
+set -u
+
+ALLOWED_PREFIX="/var/tmp/loongpen-update/"
+
+if [ "$#" -ne 2 ]; then
+    echo "RESULT=3 INVALID_ARGS"
+    exit 3
+fi
+
+deb="$1"
+want="$2"
+
+case "$want" in
+    *[!0-9a-fA-F]*)
+        echo "RESULT=3 INVALID_HASH"
+        exit 3
+        ;;
+esac
+if [ "${#want}" -ne 64 ]; then
+    echo "RESULT=3 INVALID_HASH"
+    exit 3
+fi
+
+# 规范化真实路径（readlink -f 会解析所有符号链接）；拒绝不存在/非普通文件
+real="$(readlink -f -- "$deb" 2>/dev/null)" || {
+    echo "RESULT=3 INVALID_PATH"
+    exit 3
+}
+case "$real" in
+    "$ALLOWED_PREFIX"*) ;;
+    *)
+        echo "RESULT=3 PATH_OUTSIDE_ALLOWLIST"
+        exit 3
+        ;;
+esac
+[ -f "$real" ] || {
+    echo "RESULT=3 NOT_REGULAR_FILE"
+    exit 3
+}
+
+# 只允许安装发起授权的用户自己的文件（防其它本地用户投递文件）
+if [ -n "${PKEXEC_UID:-}" ] && [ "$(stat -c %u -- "$real" 2>/dev/null)" != "$PKEXEC_UID" ]; then
+    echo "RESULT=3 OWNER_MISMATCH"
+    exit 3
+fi
+
+actual="$(sha256sum -- "$real" 2>/dev/null | awk '{print $1}')"
+want_lc="$(printf '%s' "$want" | tr 'A-F' 'a-f')"
+if [ -z "$actual" ] || [ "$actual" != "$want_lc" ]; then
+    echo "RESULT=2 HASH_MISMATCH"
+    exit 2
+fi
+
+DEBIAN_FRONTEND=noninteractive
+export DEBIAN_FRONTEND
+if dpkg -i -- "$real"; then
+    echo "RESULT=0 OK"
+    exit 0
+fi
+echo "RESULT=1 DPKG_FAILED"
+exit 1

@@ -234,6 +234,7 @@ void RenderWorkerImpl::processAddSegment(const RenderTask& task)
     {
         QMutexLocker locker(&m_imageMutex);
         QImage& img = ensurePage_locked(task.pageIndex);
+        QRectF oldTailBB;   // 尾段替换时被覆盖的旧像素范围（必须并入脏区清掉）
         if (task.strokeId > 0) {
             // 活动笔迹：把本段并入整笔点列（供抬笔时整笔清区重绘使用）
             auto it = m_activeInks.find(task.strokeId);
@@ -247,11 +248,23 @@ void RenderWorkerImpl::processAddSegment(const RenderTask& task)
                 m_activeOrder.append(task.strokeId);
             }
             QVector<InkPoint>& pts = it->stroke.points;
+            // 软笔回锋：replaceFrom>=0 表示 task.points 是"从该下标起的尾部
+            // 完整新内容"。窗口前移会把旧点恢复满宽、新点收窄，只能替换不能追加。
+            const bool replaceTail = task.replaceFrom >= 0;
+            if (replaceTail) {
+                const int cut = qBound(0, task.replaceFrom, pts.size());
+                if (!pts.isEmpty())
+                    oldTailBB = pointsBoundingBoxPx(
+                        pts.mid(cut), QSizeF(m_physSize));
+                pts.resize(cut);
+            }
             int from = 0;
-            // 衔接点（上一段末点）已在整笔点列中，跳过可避免同位置圆盘重复
-            if (!pts.isEmpty()
-                && pts.last().pos == task.points.first().pos
-                && pts.last().pressure == task.points.first().pressure) {
+            if (replaceTail) {
+                from = 0;   // 尾段整体替换，不需要衔接点去重
+            } else if (!pts.isEmpty()
+                       && pts.last().pos == task.points.first().pos
+                       && pts.last().pressure == task.points.first().pressure) {
+                // 衔接点（上一段末点）已在整笔点列中，跳过可避免同位置圆盘重复
                 from = 1;
             } else if (pts.size() >= 2
                        && pts[pts.size() - 2].pos == task.points.first().pos
@@ -268,18 +281,42 @@ void RenderWorkerImpl::processAddSegment(const RenderTask& task)
             it->stroke.bboxValid = false;
         }
 
-        // 书写中【只画新增段，不清区】：页缓存直接叠加。
-        // 曾用"清窗口 + 窗口整段重绘"来消除接缝抗锯齿叠加，但清区矩形必然
-        // 覆盖窗口起点前几个点的圆帽（它们不会被重绘），于是每个窗口边界都被
-        // 啃掉一小块，长笔画呈现等间距虚线（用户实测形态）。
-        // 现在：书写中增量叠加（段与段以圆帽重叠，连续无缺口）；抬笔时只对
-        // 收锋窗口（很小的包围盒）清区重绘，覆盖回改过的宽度。
-        QPainter p(&img);
-        drawStrokePoints(p, task.points, color, basePhys);
-        p.end();
-        const QRectF bb = pointsBoundingBoxPx(task.points, QSizeF(m_physSize));
-        const qreal margin = basePhys * 0.5 + 2.0;
-        dirty = bb.adjusted(-margin, -margin, margin, margin)
+        // 书写中：清本段脏区后按【活动笔迹完整点列】重绘。
+        // 鸿合的 QGraphicsItem 局部 update 每次也是按整条 path 一次填充；
+        // loongpen 若逐段叠加，段与段的圆盘/梯形会各自光栅化后叠加覆盖率，
+        // 宽度非整数（软笔行笔满宽、末段收窄到半宽）时边缘 alpha 明显偏高，
+        // 与抬笔/翻页的整笔单路径重绘不一致（R5 回归）。
+        // 清理范围只取本段包围盒，且重绘的是"整笔裁剪后的结果"，因此不会像
+        // 旧实现那样啃掉窗口起点前的圆帽（那是不完整重绘导致的虚线）。
+        QRect dirtyLocal;
+        QRectF bb = pointsBoundingBoxPx(task.points, QSizeF(m_physSize));
+        if (!oldTailBB.isNull())
+            bb |= oldTailBB;   // 替换掉的旧尾段区域也要清区重绘
+        if (task.strokeId > 0) {
+            // 软笔行笔半宽 = W/2，外扩一整个 W 足以覆盖圆盘与抗锯齿边缘
+            const qreal margin = basePhys + 2.0;
+            dirtyLocal = bb.adjusted(-margin, -margin, margin, margin)
+                             .toAlignedRect()
+                             .intersected(img.rect());
+            if (!dirtyLocal.isEmpty()) {
+                QPainter p(&img);
+                p.setCompositionMode(QPainter::CompositionMode_Clear);
+                p.fillRect(dirtyLocal, Qt::transparent);
+                p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+                if (m_store)
+                    renderStrokes(p, m_store->pageStrokes(task.pageIndex), &dirtyLocal);
+                renderActiveInks(p, dirtyLocal, task.pageIndex);
+                p.end();
+            }
+        } else {
+            // 无活动笔迹 id 的旧任务：保持增量叠加（无整笔点列可重绘）。
+            QPainter p(&img);
+            drawStrokePoints(p, task.points, color, basePhys);
+            p.end();
+        }
+        // 通知 UI 刷新的脏区与上面重绘范围保持一致（软笔宽度可达 2W）。
+        const qreal notifyMargin = basePhys + 2.0;
+        dirty = bb.adjusted(-notifyMargin, -notifyMargin, notifyMargin, notifyMargin)
                     .toAlignedRect()
                     .intersected(img.rect());
     }
@@ -309,16 +346,15 @@ void RenderWorkerImpl::processEndStroke(const RenderTask& task)
         m_activeInks.remove(task.strokeId);
         m_activeOrder.removeAll(task.strokeId);
 
-        // 收锋窗口（task.points）非空才需要重绘：窗口内点的宽度被回改，
-        // 已画像素必须按新宽度覆盖。窗口很小（8~16px），清区后从已入库矢量
-        // 重绘整片区域 —— 注意是"整片重绘"而非只画窗口点列，否则窗口边界处
-        // 前序点的圆帽会被清掉且不重画（长笔画出现等间距虚线）。
+        // 抬笔兜底重绘：软笔提交整笔点列，按整笔包围盒清区后从已入库矢量
+        // 重绘一次，纠正书写中尾段替换可能漏掉的帧，保证最终像素=矢量。
+        // 硬笔只在有笔尖补偿尾巴时提交小窗口，行为与旧版一致。
         if (task.points.isEmpty() || m_physSize.isEmpty()
             || task.pageIndex != m_currentPage) {
             return;   // 已入库：翻回该页时按矢量重建
         }
         const QRectF bb = pointsBoundingBoxPx(task.points, QSizeF(m_physSize));
-        const qreal margin = basePhys * 0.5 + 2.0;
+        const qreal margin = basePhys + 2.0;   // 软笔行笔半宽 W/2，外扩 W 覆盖边缘
         QImage& img = ensurePage_locked(task.pageIndex);
         dirty = bb.adjusted(-margin, -margin, margin, margin)
                     .toAlignedRect()
@@ -391,7 +427,9 @@ void RenderWorkerImpl::processErasePath(const RenderTask& task)
     qreal maxWidth = 0.0;
     for (const Stroke& s : strokes)
         maxWidth = qMax(maxWidth, s.baseWidth);
-    const qreal margin = capsulePhys * 0.5 + maxWidth * m_dpr * 0.5 + 2.0;
+    // 软笔权重可达 2.0：脏区半宽按 W（2W 宽度的一半）外扩，否则粗笔迹在
+    // 脏区边界外的旧像素不会被清，擦除后残留一圈边缘。硬笔略保守无副作用。
+    const qreal margin = capsulePhys * 0.5 + maxWidth * m_dpr + 2.0;
     const QRectF pathBB = pointsBoundingBoxPx(task.points, physSize);
     const QRect dirty = pathBB.adjusted(-margin, -margin, margin, margin)
                             .toAlignedRect()
@@ -650,7 +688,9 @@ void RenderWorkerImpl::renderStrokes(QPainter& p, const QVector<Stroke>& strokes
         // 成本与整笔长度成正比（实测 200 点/笔 ≈ 17ms），而橡皮、收锋窗口等
         // 局部重绘的脏区往往只有几十像素。先用笔迹包围盒（O(1) 缓存）剔除
         // 不相交的笔迹，再只扫描相交笔迹的点列。
-        const qreal pad = s.baseWidth * m_dpr * 0.5 + 2.0;
+        // 软笔权重可达 2.0（半径为 W），局部重绘的裁剪/剔除必须按 W 外扩，
+        // 否则脏区边界处的粗笔迹段会被截掉，出现缺口或边缘缺失。
+        const qreal pad = s.baseWidth * m_dpr + 2.0;
         const QRectF bbPx = strokeBBoxPx(s, physSize);
         if (!bbPx.adjusted(-pad, -pad, pad, pad).intersects(QRectF(*clip)))
             continue;
@@ -726,7 +766,8 @@ void RenderWorkerImpl::renderActiveInks(QPainter& p, const QRect& clip, int page
         const Stroke& s = it->stroke;
         if (s.points.isEmpty())
             continue;
-        const qreal pad = s.baseWidth * m_dpr * 0.5 + 2.0;
+        // 软笔权重可达 2.0（半径为 W），按 W 外扩而不是 W/2。
+        const qreal pad = s.baseWidth * m_dpr + 2.0;
         drawStrokeClipped(p, s, QRectF(clip), pad, physSize);
     }
 }
@@ -738,13 +779,13 @@ void RenderWorkerImpl::drawStrokePoints(QPainter& p, const QVector<InkPoint>& pt
     if (pts.isEmpty())
         return;
 
-    // 每个 InkPoint 的半线宽（物理px）：baseWidth × (kMinRatio + (1-kMinRatio)×权重) / 2
-    // 权重由输入层写入：硬笔恒 1.0 → 线宽恒定；软笔起笔 1.0、快写收细、
-    // 抬笔收锋。下限 0.20：再细时细端梯形/圆盘并集的抗锯齿覆盖率会在中心轴
-    // 留下 <250 的像素（R6 回归会判定"镂空"），0.20 是画质与笔尖的平衡点。
+    // 每个 InkPoint 的半线宽（物理px）：baseWidth × max(权重, 0.20) / 2。
+    // 权重即半宽比例，与鸿合 setPointsPressureInfo 的 width*2/W 归一化一致：
+    // 硬笔恒 1.0；软笔起笔圆 0.2（半径 W/10）、行笔 1.0、末点收锋到 0.5。
+    // 0.20 只是抗锯齿画质下限（再细时并集覆盖率会在中心轴留镂空）。
     constexpr qreal kMinWidthRatio = 0.20;
-    const auto halfWidthAt = [baseWidthPhys](const InkPoint& ip) {
-        const qreal ratio = kMinWidthRatio + (1.0 - kMinWidthRatio) * ip.pressure;
+    const auto halfWidthAt = [baseWidthPhys, kMinWidthRatio](const InkPoint& ip) {
+        const qreal ratio = qMax(ip.pressure, kMinWidthRatio);
         return qMax(baseWidthPhys * ratio, 1.0) * 0.5;
     };
 
@@ -774,44 +815,29 @@ void RenderWorkerImpl::drawStrokePoints(QPainter& p, const QVector<InkPoint>& pt
     // 圆盘不能只在转折处补：抛掉小角度顶点的圆盘后，相邻 chunk 在顶点处的
     // 端面抗锯齿边缘会以不同角度叠加，实时书写与翻页重建的边缘覆盖率出现
     // 可见差异（回归 R5 会失败）。逐点补圆盘时两者一致。
-    // 收锋尖端：仅当"整条笔迹的最后一点"权重已到收锋下限时才把末段收成三角尖。
-    // 阈值 0.05 严格低于行笔中的宽度下限（输入层 0.30），因此只会出现在抬笔
-    // 收锋，不会把每个增量 chunk 的末点都削尖（那会在接缝处形成锯齿缺口）。
-    // 硬笔权重恒 1.0，永不进入该分支。
-    constexpr qreal kTipWeight = 0.05;
-    const bool taperTip = pts.size() >= 2 && pts.last().pressure <= kTipWeight;
-
+    // 端帽形状：逐段梯形 + 逐点圆盘，起止都是圆帽。鸿合软笔的回锋末端是
+    // 半宽圆头（权重 0.5），不存在三角尖锋，因此这里不做任何收尖处理。
     QPainterPath ribbon;
     ribbon.setFillRule(Qt::WindingFill);
     QPointF prev = toPixel(pts.front(), physSize);
     qreal prevH = halfWidthAt(pts.front());
     addDisc(ribbon, prev, prevH);   // 起点圆帽
     for (int i = 1; i < pts.size(); ++i) {
-        const bool isTip = taperTip && i == pts.size() - 1;
         const QPointF cur = toPixel(pts[i], physSize);
-        const qreal curH = isTip ? 0.0 : halfWidthAt(pts[i]);
+        const qreal curH = halfWidthAt(pts[i]);
         const QPointF d = cur - prev;
         const qreal len = std::hypot(d.x(), d.y());
         if (len > 1e-9) {
             // 单位法线（与线段方向同向旋转 90°，保证所有子路径绕向一致：
             // 绕向不一致会在 WindingFill 的重叠区互相抵消，出现镂空）
             const QPointF n(-d.y() / len, d.x() / len);
-            if (isTip) {
-                // 末端收尖：底边留在倒数第二点的正常宽度，顶点落在终点
-                ribbon.moveTo(prev + n * prevH);
-                ribbon.lineTo(cur);
-                ribbon.lineTo(prev - n * prevH);
-                ribbon.closeSubpath();
-            } else {
-                ribbon.moveTo(prev + n * prevH);
-                ribbon.lineTo(cur + n * curH);
-                ribbon.lineTo(cur - n * curH);
-                ribbon.lineTo(prev - n * prevH);
-                ribbon.closeSubpath();
-            }
+            ribbon.moveTo(prev + n * prevH);
+            ribbon.lineTo(cur + n * curH);
+            ribbon.lineTo(cur - n * curH);
+            ribbon.lineTo(prev - n * prevH);
+            ribbon.closeSubpath();
         }
-        if (!isTip)
-            addDisc(ribbon, cur, curH);   // 顶点圆角（同时覆盖转弯处的外缘缺口）
+        addDisc(ribbon, cur, curH);   // 顶点圆角（同时覆盖转弯处的外缘缺口）
         prev = cur;
         prevH = curH;
     }

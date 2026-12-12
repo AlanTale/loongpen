@@ -75,14 +75,15 @@ QString formatDuration(qint64 seconds)
 SettingsDialog::SettingsDialog(SnapshotFn snapshot, RecheckFn recheck,
                                AddonActionFn reinstall, AddonActionFn uninstall,
                                ServiceToggleFn toggleService, QuitFn quit,
-                               QWidget* parent)
+                               UpdateHooks update, QWidget* parent)
     : QDialog(parent),
       m_snapshot(std::move(snapshot)),
       m_recheck(std::move(recheck)),
       m_reinstall(std::move(reinstall)),
       m_uninstall(std::move(uninstall)),
       m_toggleService(std::move(toggleService)),
-      m_quit(std::move(quit))
+      m_quit(std::move(quit)),
+      m_update(std::move(update))
 {
     setWindowTitle(QStringLiteral("loongpen 设置"));
     setWindowModality(Qt::NonModal);
@@ -108,7 +109,8 @@ SettingsDialog::SettingsDialog(SnapshotFn snapshot, RecheckFn recheck,
     m_stack->setObjectName(QStringLiteral("settingsStack"));
     m_stack->addWidget(buildHomePage());
     m_stack->addWidget(new TutorialPage(m_stack));
-    m_stack->addWidget(new AboutPage(m_stack));
+    m_aboutPage = new AboutPage(m_update, m_stack);
+    m_stack->addWidget(m_aboutPage);
 
     root->addWidget(m_nav);
     root->addWidget(m_stack, 1);
@@ -304,6 +306,8 @@ void SettingsDialog::refreshNow()
 {
     if (m_snapshot)
         applyStatus(m_snapshot());
+    if (m_aboutPage && m_update.status)
+        m_aboutPage->setUpdateView(m_update.status());
 }
 
 void SettingsDialog::applyStatus(const SettingsStatus& status)

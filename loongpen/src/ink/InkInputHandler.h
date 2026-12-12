@@ -76,6 +76,9 @@ public:
     // release 时完整点列又入库 → 像素只剩残段、翻回后整笔"复活"。
     void abortStrokesForPage(int page);
 
+    // 自动更新安装前置检查：是否存在进行中的笔迹（触摸/鼠标/擦除）。
+    bool hasActiveStrokes() const { return !m_active.isEmpty(); }
+
 private:
     // 笔迹角色：活动笔迹期间固定；工具切换会先收尾笔迹（见 setMode），
     // 因此不存在"同一笔迹跨模式继续演进"的情况
@@ -97,22 +100,22 @@ private:
         InkPoint rawPrev2{};          // 上上个被接受的滤波点（贝塞尔段需要三点）
         int rawCount = 0;             // 已接受的原始点数
         QPointF filtPos;              // 低通滤波后的最新位置（抑抖，按下点初始化）
-        InkPoint lastEmitted{};       // 已提交渲染的末尾点（下一任务以其开头，保证连线连续）
+        InkPoint lastEmitted{};       // 已提交渲染的末尾点（硬笔增量续接用；软笔走尾段替换）
         // 点列末尾是否为"笔尖补偿尾巴"（实时预览用，不参与矢量）：
         // 每次移动先把笔尖推进到最新点，下一次移动前摘掉再续接，避免点列折返。
         bool hasTipTail = false;
         qreal baseWidth = 5.0;        // 按下时锁定，保证入库数据与已画像素一致
         QColor color;                 // 按下时锁定
         int strokeId = 0;             // 书写期唯一 id（渲染层活动表按它累积整笔）
-        // —— 软笔速度/宽度状态（硬笔不参与，保持原有恒定线宽路径）——
-        qreal pathLenLogical = 0.0;   // 已接受原始点的累计逻辑弧长（已按 DPR 归一）
-        quint64 lastEventMs = 0;      // 上一被接受点的时间戳（0=平台不提供）
-        qreal speedEma = 0.0;         // 瞬时书写速度（物理px/ms，仅调试用）
-        qreal softWeight = 1.0;       // 软笔当前宽度权重（1=满宽，下限见 .cpp 常量）
-        QVector<qreal> arcS;          // 与 smoothed 等长的累计弧长（物理px）
-        QVector<quint64> pointMs;     // 与 smoothed 等长的采样到达时间（回锋窗口用）
-        // 真实压感通道：本笔来自触控笔且设备上报有效压力时为 true，
-        // 软笔宽度直接取压力（不再按速度模拟）；触摸/鼠标恒 false。
+        // —— 软笔回锋状态（硬笔不参与，保持恒定线宽）——
+        // 对齐鸿合 HHStrokesVaryWidthBackwardTime：行笔恒为满宽 1.0，
+        // 只有末尾按"时间窗"收锋 —— 从末点向前累计 100ms 内的点，
+        // 权重由窗口起点的 1.0 线性降到末点的 0.5（半宽圆头）。
+        // 因此快写尾迹长、慢写尾迹短、末尾停留则窗口内无位移 → 不收锋（钝圆头）。
+        QVector<quint64> pointMs;     // 与 smoothed 等长的点时间戳（ms）
+        int softTaperFrom = 0;        // 本次实时替换的起点（上次回锋窗口起点）
+        // 真实压感通道：本笔来自触控笔且设备上报有效压力时为 true。
+        // 触屏/鼠标恒 false，走固定权重模型。
         bool useRealPressure = false;
         // —— Eraser 专用状态 ——
         QPointF lastEraseNorm{};      // 上一个橡皮路径点（分段提交，胶囊体首尾相接）
@@ -122,8 +125,8 @@ private:
     };
 
     // timestampMs：事件时间戳（毫秒）。QEventPoint/QMouseEvent 提供；
-    // 0 表示平台未提供，速度按名义 8ms 事件间隔兜底。
-    // useRealPressure：触控笔且压力有效时为 true（软笔宽度取压力）。
+    // 0 表示平台未提供，软笔回锋窗口按名义一帧 8ms 兜底。
+    // useRealPressure：触控笔且压力有效时为 true（当前无压感通道，恒 false）。
     void beginStroke(int id, const QPointF& globalPos, qreal pressure, quint64 timestampMs,
                      qreal contactDiameterPx, int touchCount, Role role,
                      bool useRealPressure = false);
@@ -133,21 +136,22 @@ private:
     void appendPenMove(ActiveStroke& st, const InkPoint& cur, quint64 timestampMs);
     InkPoint filterPoint(ActiveStroke& st, const QPointF& pos, qreal pressure);  // 原始点低通滤波
     void submitEraseSegment(ActiveStroke& st, const QPointF& newNorm); // 提交 ErasePath 分段
-    void finishPenStroke(ActiveStroke& st, const InkPoint& release);
+    // timestampMs：抬笔事件时间（软笔回锋窗口用；0=未知，按 +8ms 兜底）。
+    void finishPenStroke(ActiveStroke& st, const InkPoint& release,
+                         quint64 timestampMs = 0);
 
-    // —— 软笔宽度模型（参数对齐鸿合 8.3.3，全部常量集中在 .cpp）——
-    // 速度阈值固定为 3.5 逻辑px/ms，不随分辨率缩放。
-    qreal evolveSoftWeight(ActiveStroke& st, qreal dsPx, quint64 timestampMs); // 速度→权重
-    // 鸿合 getSmoothPressure 的等价实现：当前值权重 5 + 前 5 个点各权重 1。
-    qreal smoothWeight(const ActiveStroke& st, qreal raw) const;
-    void appendSoftSample(ActiveStroke& st, const InkPoint& p, const QSizeF& phys);
-    // 收锋窗口起点下标：按累计弧长取末尾 hold 长度内的点（不含更早的点）。
-    int softTaperWindowStart(const ActiveStroke& st) const;
-    // 抬笔收锋：只回改窗口内点的权重（像素由 EndStroke 的限定区域重绘修正）。
-    // 返回 true 表示确有权重变化，调用方据此决定是否需要重绘该窗口。
-    bool applySoftEndTaper(ActiveStroke& st);
-    void submitSegment(ActiveStroke& st, const QVector<InkPoint>& points); // 统一投递 AddSegment
-    // 抬笔：摘除渲染侧活动笔迹；tailPoints 非空时按其包围盒重绘（收锋修正）
+    // —— 软笔（笔型 2）：末尾时间窗回锋（鸿合 HHStrokesVaryWidthBackwardTime）——
+    // 参数集中在 .cpp 常量区。
+    void appendSoftSample(ActiveStroke& st, const InkPoint& p, const QSizeF& phys,
+                          quint64 timestampMs);
+    // 按"末点向前 100ms"时间窗重写权重：窗口外 1.0（满宽），窗口内按累计
+    // 弧长从 1.0 线性降到 0.5（末点）；窗口内弧长≈0（停留）时不收锋。
+    // 返回本次窗口起点下标（实时替换的起点）。
+    int applyBackwardTaper(ActiveStroke& st);
+    // 投递尾段替换任务（replaceFrom>=0 时渲染层替换而非追加）。
+    void submitSegment(ActiveStroke& st, const QVector<InkPoint>& points,
+                       int replaceFrom = -1);
+    // 抬笔：摘除渲染侧活动笔迹；tailPoints 非空时按其包围盒重绘（软笔末段权重回改）
     void submitEndStroke(const ActiveStroke& st, const QVector<InkPoint>& tailPoints = {});
     // 几何/DPR 变化前收尾全部活动笔迹：同一笔迹内不得混用两套归一化基准。
     void finishAllStrokes();

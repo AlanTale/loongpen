@@ -1,11 +1,13 @@
 Package: loongpen
-Version: 1.0.0
+Version: 0.0.1
 Section: utils
 Priority: optional
 Architecture: amd64
 Maintainer: loongpen <dev@loongpen.local>
 Depends: libqt6widgets6 (>= 6.2), libqt6dbus6 (>= 6.2), libqt6gui6 (>= 6.2),
- libx11-6, libxcb1, libxext6, libxtst6, hicolor-icon-theme
+ libqt6network6 (>= 6.2), libx11-6, libxcb1, libxext6, libxtst6,
+ ca-certificates, hicolor-icon-theme
+Recommends: policykit-1
 Description: 教学一体机低延迟 PPT 批注工具
  独立进程透明叠加于 WPS 全屏放映之上，脏矩形局部刷新实现低延迟
  多点触控软笔批注。双侧镜像侧边栏，仅内存存储，退出放映即清空。

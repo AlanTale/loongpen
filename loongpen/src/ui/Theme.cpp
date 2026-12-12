@@ -123,6 +123,68 @@ QScrollArea {
     background: transparent;
 }
 QScrollArea > QWidget > QWidget { background: transparent; }
+
+/* 现代化滚动条：细窄圆角滑块、透明轨道、无上下箭头 */
+QScrollBar:vertical {
+    background: transparent;
+    width: 10px;
+    margin: 2px 1px;
+}
+QScrollBar::handle:vertical {
+    background: #C7CDD6;
+    min-height: 36px;
+    border-radius: 4px;
+}
+QScrollBar::handle:vertical:hover { background: #A9B3C1; }
+QScrollBar::handle:vertical:pressed { background: #8F9AA9; }
+QScrollBar::add-line:vertical,
+QScrollBar::sub-line:vertical {
+    height: 0;
+    background: transparent;
+    border: none;
+}
+QScrollBar::add-page:vertical,
+QScrollBar::sub-page:vertical { background: transparent; }
+
+QScrollBar:horizontal {
+    background: transparent;
+    height: 10px;
+    margin: 1px 2px;
+}
+QScrollBar::handle:horizontal {
+    background: #C7CDD6;
+    min-width: 36px;
+    border-radius: 4px;
+}
+QScrollBar::handle:horizontal:hover { background: #A9B3C1; }
+QScrollBar::handle:horizontal:pressed { background: #8F9AA9; }
+QScrollBar::add-line:horizontal,
+QScrollBar::sub-line:horizontal {
+    width: 0;
+    background: transparent;
+    border: none;
+}
+QScrollBar::add-page:horizontal,
+QScrollBar::sub-page:horizontal { background: transparent; }
+
+/* 更新进度：细圆角轨道 + 渐变填充，百分比独立文字展示 */
+QProgressBar#aboutUpdateProgress {
+    background: #EDF1F7;
+    border: none;
+    border-radius: 5px;
+    min-height: 10px;
+    max-height: 10px;
+}
+QProgressBar#aboutUpdateProgress::chunk {
+    border-radius: 5px;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                                stop:0 #5AA2FF, stop:1 #2F6FE4);
+}
+QLabel#aboutUpdatePercent {
+    color: #1A4B8C;
+    font-size: 12px;
+    font-weight: 600;
+}
 )QSS");
 }
 

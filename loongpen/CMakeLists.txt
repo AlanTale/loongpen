@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(loongpen VERSION 1.0.0 LANGUAGES CXX)
+project(loongpen VERSION 0.0.1 LANGUAGES CXX)
 
 # ---------------------------------------------------------------------------
 # C++17 强制
@@ -34,11 +34,12 @@ elseif(LOONGPEN_DEBUG_LOG_MODE STREQUAL "OFF" OR LOONGPEN_DEBUG_LOG_MODE STREQUA
 endif()
 
 # ---------------------------------------------------------------------------
-# Qt6 组件：Widgets / DBus / Gui
+# Qt6 组件：Widgets / DBus / Gui / Network
+# Network：自动更新（HTTPS 拉取 version.json、下载安装包）。
 # 版本下限 6.2：代码仅使用 Qt6.0+ 稳定 API（QEventPoint/points/globalPosition
 # 等），未依赖任何 6.5 独有特性；放宽门槛以兼容 Ubuntu 22.04 / 麒麟源。
 # ---------------------------------------------------------------------------
-find_package(Qt6 6.2 REQUIRED COMPONENTS Widgets DBus Gui)
+find_package(Qt6 6.2 REQUIRED COMPONENTS Widgets DBus Gui Network)
 
 # X11 依赖（不引入 QtX11；X11 相关源文件在 src/x11/ 内做条件编译）。
 # 运行必需：缺失时 src/CMakeLists.txt 给出明确配置错误

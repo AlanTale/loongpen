@@ -10,6 +10,8 @@
 #include <QLockFile>
 #include <QByteArray>
 #include <QPointer>
+#include <QProcess>
+#include <QRandomGenerator>
 #include <QStandardPaths>
 #include <QTimer>
 #include <QtGlobal>
@@ -21,12 +23,38 @@
 #include "core/AppController.h"
 #include "ui/SettingsDialog.h"
 #include "ui/TrayIndicator.h"
+#include "update/UpdateController.h"
+#include "update/UpdateManifest.h"
 #include "wps/WpsAddonInstaller.h"
 
 // 构建期由 CMake 注入；源码树外直接编译时给一个可运行的兜底版本
 #ifndef LP_VERSION
 #define LP_VERSION "0.0.0"
 #endif
+
+namespace {
+
+// 更新状态机快照 → UI 展示视图（UI 不直接依赖更新模块）
+lp::UpdateView toUpdateView(const lp::UpdateController::Snapshot& snap)
+{
+    lp::UpdateView view;
+    view.currentVersion = snap.currentVersion;
+    view.latestVersion = snap.latestVersion;
+    view.stateText = snap.message;
+    view.detail = snap.detail;
+    view.notes = lp::shortenUpdateNotes(snap.notes);
+    view.lastCheck = snap.lastCheck;
+    view.progress = snap.progress;
+    view.busy = snap.busy;
+    view.enabled = snap.enabled;
+    view.canCheck = true;
+    view.canInstall = snap.canInstall;
+    view.updateAvailable = snap.updateAvailable;
+    view.actionText = snap.actionText;
+    return view;
+}
+
+} // namespace
 
 int main(int argc, char* argv[])
 {
@@ -126,6 +154,41 @@ int main(int argc, char* argv[])
     // 仅在加载项安装异常 / Wayland 降级等需要用户处理的场景弹出提示卡
     auto* tray = new lp::TrayIndicator(&app);
 
+    // —— 自动更新 ——
+    // 放映/批注状态由 AppController 提供：放映中或笔迹进行中一律延后安装，
+    // 安装与重启只落在配置的时间窗内（默认 12:00-14:00、18:00-19:00）。
+    auto* updater = new lp::UpdateController(QCoreApplication::applicationVersion(), &app);
+    updater->setSlideshowActiveFn([controller]() { return controller->slideshowActive(); });
+    updater->setActiveStrokesFn([controller]() { return controller->hasActiveStrokes(); });
+    updater->start();
+
+    // 安装成功 → 延迟 2s 拉起新进程再退出，避免单实例锁竞争（docs 第 10 节）
+    QObject::connect(updater, &lp::UpdateController::restartRequested, &app, []() {
+        QTimer::singleShot(1500, qApp, []() {
+            const QString exe = QCoreApplication::applicationFilePath();
+            QProcess::startDetached(
+                QStringLiteral("/bin/sh"),
+                { QStringLiteral("-c"),
+                  QStringLiteral("sleep 2; exec \"%1\"").arg(exe) });
+            QCoreApplication::quit();
+        });
+    });
+
+    // 设置页更新入口
+    lp::UpdateHooks updateHooks;
+    updateHooks.check = [updater]() { updater->checkNow(true); };
+    updateHooks.install = [updater]() { updater->installNow(); };
+    updateHooks.toggleEnabled = [updater]() {
+        return updater->setUpdateEnabled(!updater->updateEnabled());
+    };
+    updateHooks.status = [updater]() { return toUpdateView(updater->snapshot()); };
+    // 关于页「重置」：更新配置与缓存清空、服务开关恢复开启、加载项重装为当前版本
+    updateHooks.reset = [controller, updater]() {
+        updater->resetState();
+        controller->setServiceEnabled(true);
+        controller->reinstallAddon();
+    };
+
     // 设置窗：懒创建、非模态单例；关闭只隐藏，进程退出时释放
     bool uiActive = false;
     QPointer<lp::SettingsDialog> settingsDialog;
@@ -142,7 +205,8 @@ int main(int argc, char* argv[])
                     return controller->setServiceEnabled(
                         !controller->serviceEnabled());
                 },
-                []() { QCoreApplication::quit(); });
+                []() { QCoreApplication::quit(); },
+                updateHooks);
         }
         settingsDialog->show();
         settingsDialog->raise();
@@ -176,6 +240,21 @@ int main(int argc, char* argv[])
     settingsRequestTimer->start();
 
     controller->start();
+
+    // 更新检查调度：启动后 120s + 0~10min 随机抖动（避开登录高峰）。
+    // 排障入口 --check-update 立即检查；LOONGPEN_UPDATE_CHECK_DELAY 可覆盖延迟（秒）。
+    {
+        const bool immediate = app.arguments().contains(QStringLiteral("--check-update"));
+        int delaySec = 120 + QRandomGenerator::global()->bounded(600);
+        const QByteArray envDelay = qgetenv("LOONGPEN_UPDATE_CHECK_DELAY");
+        bool envOk = false;
+        const int envSec = envDelay.toInt(&envOk);
+        if (envOk && envSec >= 0)
+            delaySec = qBound(0, envSec, 7 * 24 * 3600);   // 防 int 溢出（毫秒换算）
+        QTimer::singleShot(immediate ? 0 : delaySec * 1000, updater,
+                           [updater, immediate]() { updater->checkNow(immediate); });
+    }
+
     // 首次手动启动（尚无后台实例）直接弹设置；登录自启保持后台静默
     if (manualLaunch)
         openSettings();

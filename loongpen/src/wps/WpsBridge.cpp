@@ -232,6 +232,10 @@ void WpsBridgeImpl::stop()
         m_sweepTimer = nullptr;
     }
     if (m_notifier) {
+        // 先停止可读通知再关闭 fd：QSocketNotifier 对已关闭的 fd 仍可能被
+        // 事件循环报告（fd 号还可能被新 socket 复用），先 disable 才能避免
+        // 关闭后仍回调到 onListenReadable。
+        m_notifier->setEnabled(false);
         m_notifier->deleteLater();
         m_notifier = nullptr;
     }
@@ -353,8 +357,21 @@ void WpsBridgeImpl::onListenReadable()
         return;
     for (;;) {
         const int cfd = ::accept(m_fd, nullptr, nullptr);
-        if (cfd < 0)
-            break;   // EAGAIN/EWOULDBLOCK：本轮连接已接纳完
+        if (cfd < 0) {
+            if (errno == EINTR || errno == ECONNABORTED || errno == EPROTO)
+                continue;   // 单个连接异常：继续接纳后续连接
+            if (errno == EAGAIN || errno == EWOULDBLOCK)
+                break;      // 本轮连接已接纳完
+            // 资源耗尽（EMFILE/ENFILE/ENOBUFS/ENOMEM 等）：监听 socket 仍处于
+            // 可读状态，若继续由 QSocketNotifier 驱动，会形成"accept 失败 →
+            // 立即再次可读"的 GUI 线程忙循环，输入与渲染一起卡死。这里暂停
+            // 监听可读通知，由 sweep() 每秒恢复一次重试（腾出 fd 后自愈）。
+            if (m_notifier)
+                m_notifier->setEnabled(false);
+            LP_DEBUG("WPS", "桥：accept 失败 errno=%d，暂停接纳（sweep 周期重试）",
+                     errno);
+            break;
+        }
         if (!setNonBlocking(cfd)) {
             ::close(cfd);
             continue;
@@ -554,10 +571,14 @@ void WpsBridgeImpl::handlePayload(const QByteArray& body)
     // "本条未携带结论"，由上层沿用最近一次明确判定 —— 不能被垃圾值当成 1，
     // 否则一条非法上报就能让编辑态误进入放映
     const QJsonValue sv = o.value(QStringLiteral("show"));
-    if (sv.isDouble())
-        e.showVerdict = (sv.toInt(-1) == 1) ? 1 : ((sv.toInt(-1) == 0) ? 0 : -1);
-    else if (sv.isBool())
+    if (sv.isDouble()) {
+        // 必须精确等于 1/0：QJsonValue::toInt 会截断小数（1.5 → 1），
+        // 非法值不能被当成"确认在放映"。
+        const double d = sv.toDouble();
+        e.showVerdict = (d == 1.0) ? 1 : ((d == 0.0) ? 0 : -1);
+    } else if (sv.isBool()) {
         e.showVerdict = sv.toBool() ? 1 : 0;
+    }
 
     if (ev == QLatin1String("heartbeat") || ev == QLatin1String("page"))
         e.type = BridgeEventType::Heartbeat;
@@ -658,6 +679,11 @@ void WpsBridgeImpl::sweep()
 
     if (m_online && now - m_lastMsgMs >= kOnlineMs)
         setOnline(false);
+
+    // accept 曾因 fd 资源耗尽被暂停：每秒恢复一次监听通知。若资源仍未释放，
+    // 下一次可读会再次 accept 失败并重新暂停（每秒一次，不会忙循环）。
+    if (m_notifier && m_fd >= 0 && !m_notifier->isEnabled())
+        m_notifier->setEnabled(true);
 }
 
 void WpsBridgeImpl::setOnline(bool on)

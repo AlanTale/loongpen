@@ -12,7 +12,8 @@ constexpr qreal kDefaultColorGreen = 0x00;
 constexpr qreal kDefaultColorBlue  = 0x00;
 constexpr qreal kDefaultPenWidth   = 5.0;   // 默认笔记粗细 5（原 4，板书观感更饱满）
 constexpr int   kDefaultEraserSize = 64;
-// 默认软笔：起笔满宽、快写收锋的观感更接近真实板书，硬笔可随时在面板切换。
+// 默认软笔：行笔恒为满宽，只在末尾按 100ms 时间窗收锋（快写尾长、慢写
+// 尾短、末尾停留则钝圆），与鸿合 HHStrokesVaryWidthBackwardTime 一致。
 constexpr PenKind kDefaultPenKind  = PenKind::Soft;
 } // namespace
 

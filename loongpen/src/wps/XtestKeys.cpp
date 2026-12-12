@@ -221,6 +221,11 @@ bool fakeKey(KeySym keysym, quint32 targetWindow)
         /* Status 0 = 查询失败，视作无焦点 */
         if (!XGetInputFocus(dpy, &oldFocus, &revertIgnored))
             oldFocus = 0;
+        // 焦点落在根窗口（无活动窗口/点了桌面）不代表键能到放映窗口：
+        // focusWithinTarget 会因"target 在根之下"误判可用，注入键被投给根窗口
+        // 后丢弃。归零后走正常转移路径。
+        if (oldFocus == DefaultRootWindow(dpy))
+            oldFocus = 0;
 
         if (!focusWithinTarget(dpy, oldFocus, static_cast<Window>(targetWindow))) {
             // 焦点在别处（其它应用，或同一应用的另一个顶层窗口）：交给放映窗口

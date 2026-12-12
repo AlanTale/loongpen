@@ -45,12 +45,15 @@ BIN=$(find "$D/b" -name loongpen -type f | head -1)
 [ -x "$BIN" ] || { bad "二进制缺失"; exit 1; }
 
 cat > "$D/test_settings.cpp" <<'EOF'
+#include <QAbstractButton>
 #include <QApplication>
 #include <QCoreApplication>
 #include <QLabel>
 #include <QListWidget>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QStackedWidget>
+#include <QTimer>
 
 #include <cstdio>
 
@@ -152,7 +155,38 @@ int main(int argc, char** argv)
     int uninstallCount = 0;
     int toggleCount = 0;
     int quitCount = 0;
+    int updateCheckCount = 0;
+    int updateInstallCount = 0;
+    int updateToggleCount = 0;
+    int resetCount = 0;
+    bool installable = false;
+    bool updateEnabled = true;
     bool serviceEnabled = true;
+    lp::UpdateHooks updateHooks;
+    updateHooks.check = [&updateCheckCount]() { ++updateCheckCount; };
+    updateHooks.install = [&updateInstallCount]() { ++updateInstallCount; };
+    updateHooks.toggleEnabled = [&updateToggleCount, &updateEnabled]() {
+        ++updateToggleCount;
+        updateEnabled = !updateEnabled;
+        return updateEnabled;
+    };
+    updateHooks.status = [&installable, &updateEnabled]() {
+        lp::UpdateView view;
+        view.currentVersion = QStringLiteral("9.9.9");
+        view.enabled = updateEnabled;
+        view.stateText = !updateEnabled ? QStringLiteral("自动更新已关闭")
+                         : installable ? QStringLiteral("新版本已下载并通过校验")
+                                       : QStringLiteral("已是最新版本");
+        view.notes = QStringLiteral("修复若干问题");
+        view.lastCheck = QStringLiteral("12-05 12:30 已是最新版本");
+        view.canInstall = installable;
+        return view;
+    };
+    // 重置：模拟回落到初始状态（可安装的更新包随之丢弃）
+    updateHooks.reset = [&resetCount, &installable]() {
+        ++resetCount;
+        installable = false;
+    };
     SettingsDialog dlg(
         [&serviceEnabled]() {
             SettingsStatus s = makeStatus();
@@ -182,7 +216,8 @@ int main(int argc, char** argv)
             serviceEnabled = !serviceEnabled;
             return serviceEnabled;
         },
-        [&quitCount]() { ++quitCount; });
+        [&quitCount]() { ++quitCount; },
+        updateHooks);
     dlg.show();
     QCoreApplication::processEvents();
 
@@ -277,17 +312,109 @@ int main(int argc, char** argv)
 
     auto* updateBtn = dlg.findChild<QPushButton*>("aboutUpdateButton");
     auto* updateStatus = dlg.findChild<QLabel*>("aboutUpdateStatus");
-    check(updateBtn && updateStatus, "about update widgets");
+    auto* updateInstall = dlg.findChild<QPushButton*>("aboutUpdateInstall");
+    auto* updateToggle = dlg.findChild<QPushButton*>("aboutUpdateToggle");
+    auto* updateLastCheck = dlg.findChild<QLabel*>("aboutUpdateLastCheck");
+    check(updateBtn && updateStatus && updateInstall, "about update widgets");
+    check(updateToggle != nullptr, "about update toggle exists");
     if (nav && stack) {
         nav->setCurrentRow(2);
         QCoreApplication::processEvents();
     }
     if (updateBtn && updateStatus) {
+        check(updateStatus->text().contains(QStringLiteral("已是最新版本")),
+              "about update status from hook");
+        check(updateLastCheck && updateLastCheck->text().contains(QStringLiteral("最近检查")),
+              "about update last check");
         updateBtn->click();
         QCoreApplication::processEvents();
-        check(updateStatus->isVisible()
-                  && updateStatus->text().contains(QStringLiteral("更新功能开发中")),
-              "about update placeholder");
+        check(updateCheckCount == 1, "about check callback once");
+        check(!updateInstall->isVisible(), "install hidden when not ready");
+
+        installable = true;
+        dlg.refreshNow();
+        QCoreApplication::processEvents();
+        check(updateInstall->isVisible(), "install visible when ready");
+        updateInstall->click();
+        check(updateInstallCount == 1, "about install callback once");
+
+        if (updateToggle) {
+            check(updateToggle->text() == QStringLiteral("关闭自动更新"),
+                  "toggle initial text");
+            updateToggle->click();
+            QCoreApplication::processEvents();
+            dlg.refreshNow();
+            QCoreApplication::processEvents();
+            check(updateToggleCount == 1, "toggle callback once");
+            check(updateToggle->text() == QStringLiteral("开启自动更新"),
+                  "toggle text after disable");
+            check(!updateBtn->isEnabled(), "check disabled when update off");
+            check(!updateInstall->isVisible(), "install hidden when update off");
+            check(updateStatus->text().contains(QStringLiteral("自动更新已关闭")),
+                  "status shows disabled");
+
+            updateToggle->click();
+            QCoreApplication::processEvents();
+            dlg.refreshNow();
+            QCoreApplication::processEvents();
+            check(updateToggleCount == 2
+                      && updateToggle->text() == QStringLiteral("关闭自动更新"),
+                  "toggle back to enabled");
+            check(updateBtn->isEnabled(), "check enabled again");
+        }
+    }
+
+    // —— 关于页「重置」：位置与「关闭自动更新」右对齐，点击后调用一次并刷新状态 ——
+    auto* resetBtn = dlg.findChild<QPushButton*>("aboutResetButton");
+    check(resetBtn != nullptr, "about reset button exists");
+    if (resetBtn && updateToggle && updateInstall) {
+        const QPoint resetRight =
+            resetBtn->mapTo(&dlg, QPoint(resetBtn->width() - 1, 0));
+        const QPoint toggleRight =
+            updateToggle->mapTo(&dlg, QPoint(updateToggle->width() - 1, 0));
+        check(resetRight.x() == toggleRight.x(),
+              "reset right edge aligned with toggle");
+
+        installable = true;
+        dlg.refreshNow();
+        QCoreApplication::processEvents();
+        check(updateInstall->isVisible(), "install visible before reset");
+
+        // 取消分支：确认框默认按钮为「取消」，点它不得执行重置
+        QTimer::singleShot(100, []() {
+            auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if (!box)
+                return;
+            const auto buttons = box->buttons();
+            for (QAbstractButton* b : buttons) {
+                if (box->buttonRole(b) == QMessageBox::RejectRole) {
+                    b->click();
+                    return;
+                }
+            }
+        });
+        resetBtn->click();
+        QCoreApplication::processEvents();
+        check(resetCount == 0, "reset skipped on cancel");
+        check(updateInstall->isVisible(), "install kept after cancel");
+
+        // 自动应答确认框：点「重置」（AcceptRole）
+        QTimer::singleShot(100, []() {
+            auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if (!box)
+                return;
+            const auto buttons = box->buttons();
+            for (QAbstractButton* b : buttons) {
+                if (box->buttonRole(b) == QMessageBox::AcceptRole) {
+                    b->click();
+                    return;
+                }
+            }
+        });
+        resetBtn->click();
+        QCoreApplication::processEvents();
+        check(resetCount == 1, "reset callback once");
+        check(!updateInstall->isVisible(), "install hidden after reset");
     }
 
     dlg.close();

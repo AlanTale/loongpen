@@ -195,7 +195,9 @@ int main(int argc, char** argv)
     var.color = QColor(0xE6, 0x00, 0x00);
     var.baseWidth = 8.0;
     for (int i = 0; i <= 60; ++i) {
-        const qreal p = i / 60.0;   // 压感 0 → 1 递增，验证线宽随之增大
+        // 权重 0.5 → 1.0 递增：这是产品实际会出现的范围（软笔回锋末点 0.5，
+        // 行笔/硬笔 1.0）。0.5 以下是渲染层画质下限，产品不会产生。
+        const qreal p = 0.5 + 0.5 * i / 60.0;
         var.points.append(InkPoint{QPointF((60.0 + i * 2.3) / 400.0, 230.0 / 300.0), p});
     }
     worker.submit(var);

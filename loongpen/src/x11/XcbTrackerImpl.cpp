@@ -176,8 +176,12 @@ bool XcbTrackerImpl::ensureConnection()
 
     internAtoms();
 
-    if (m_notifier)
+    if (m_notifier) {
+        // 与 WpsBridge 一致：先停止通知，再重建连接/销毁旧 notifier，
+        // 避免旧 fd 的残留可读事件回调到新连接状态。
+        m_notifier->setEnabled(false);
         m_notifier->deleteLater();
+    }
     m_notifier = new QSocketNotifier(xcb_get_file_descriptor(m_conn),
                                      QSocketNotifier::Type::Read, this);
     connect(m_notifier, &QSocketNotifier::activated, this, &XcbTrackerImpl::onXcbSocketReady);

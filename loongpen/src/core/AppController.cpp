@@ -216,8 +216,17 @@ AddonStatusView AppController::uninstallAddon()
     return m_addonView;
 }
 
-bool AppController::setServiceEnabled(bool enabled)
+bool AppController::slideshowActive() const
 {
+    return m_monitor && m_monitor->state() == SlideState::FullscreenPlaying;
+}
+
+bool AppController::hasActiveStrokes() const
+{
+    return m_input && m_input->hasActiveStrokes();
+}
+
+bool AppController::setServiceEnabled(bool enabled){
     if (m_serviceEnabled == enabled)
         return m_serviceEnabled;
     m_serviceEnabled = enabled;

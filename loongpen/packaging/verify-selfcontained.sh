@@ -57,6 +57,11 @@ echo "=== 4. 关键路径存在 ==="
 LISTING="$(dpkg-deb -c "$DEB")"
 for p in usr/bin/loongpen usr/lib/loongpen/bin/loongpen \
          usr/lib/loongpen/plugins/platforms/libqxcb.so \
+         usr/lib/loongpen/plugins/tls/libqopensslbackend.so \
+         usr/lib/loongpen/lib/libssl.so.1.1 \
+         usr/lib/loongpen/lib/libcrypto.so.1.1 \
+         usr/lib/loongpen/loongpen-updater \
+         usr/share/polkit-1/actions/local.loongpen.updater.policy \
          usr/lib/loongpen/wps-addon/main.js \
          etc/xdg/autostart/loongpen.desktop; do
     if ! grep -q "\./$p$" <<<"$LISTING"; then

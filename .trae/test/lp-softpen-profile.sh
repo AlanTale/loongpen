@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# lp-softpen-profile.sh —— 软笔宽度剖面回归（速度→宽度 / 收锋 / 实时与重建一致）
-#   S1 慢写明显比快写粗（速度→宽度映射生效，不再是恒宽圆头）
-#   S2 快写末端收锋（末段覆盖高度显著小于行笔段）
-#   S3 中速应产生可见粗细变化（相对慢写的差异 ≥20%）
-#   S4 入库矢量末点权重：快写收到尖，慢写几乎不收
-#   S5 实时合成与翻页重建的列高剖面一致（实时像素 = 入库矢量）
+# lp-softpen-profile.sh —— 软笔剖面回归（恒宽行笔 + 末尾时间窗回锋）
+#   鸿合 HHStrokesVaryWidthBackwardTime（笔型 2）：
+#   S1  行笔宽度恒为满宽（与速度无关）
+#   S2  末尾收锋：快写尾长（100ms 行程长）、慢写尾短
+#   S1b 起笔圆直径 0.2W（startCreate 半径 W/10）
+#   S4  末点权重 0.5（半宽圆头）、行笔权重 1.0
+#   S4b 收窄段长度随末尾速度增大
+#   S5  实时合成与翻页重建的列 alpha 一致（实时像素 = 入库矢量）
+#   S10 末尾停留不收锋（钝圆头，对应实物图三）
 # 同时输出样张 .trae/test/logs/softpen-profile.png 供人工目检
 set -u
 S="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -123,7 +126,7 @@ int main(int argc, char** argv)
     drawLine(kSlowY, 1);
     drawLine(kMidY, 3);
     drawLine(kFastY, 8);
-    QThread::msleep(900);
+    QThread::msleep(3000);
 
     QImage live;
     worker.withComposedImage([&live](const QImage& img) {
@@ -137,56 +140,81 @@ int main(int argc, char** argv)
     }
     live.save("/root/softpen-profile/live.png");
 
-    // 中段（避开起笔段与末端回锋段）与末端最后 2px（鸿合回锋上限 0.5*W≈2.5px）
+    // 中段（避开起笔段与末端）与末端最后 2px；W=8
     const double slowMid = meanHeight(live, 600, 1200, kSlowY);
     const double midMid  = meanHeight(live, 600, 1200, kMidY);
     const double fastMid = meanHeight(live, 600, 1200, kFastY);
     const double fastTail = meanHeight(live, 1797, 1799, kFastY);
-    std::printf("    中段列高：慢=%.1f 中=%.1f 快=%.1f；快写末端=%.1f\n",
-                slowMid, midMid, fastMid, fastTail);
+    const double slowTail = meanHeight(live, 1797, 1799, kSlowY);
+    const double slowNear = meanHeight(live, 1745, 1755, kSlowY);
+    const double fastNear = meanHeight(live, 1745, 1755, kFastY);
+    std::printf("    中段列高：慢=%.1f 中=%.1f 快=%.1f；末端：快=%.1f 慢=%.1f；"
+                "x=1750：快=%.1f 慢=%.1f\n",
+                slowMid, midMid, fastMid, fastTail, slowTail, fastNear, slowNear);
 
     char buf[160];
-    std::snprintf(buf, sizeof(buf), "(慢=%.1f 快=%.1f)", slowMid, fastMid);
-    check(slowMid >= 5.0 && slowMid - fastMid >= 2.0,
-          "S1 慢写明显比快写粗（速度→宽度生效）", buf);
+    // 鸿合 BackwardTime：行笔恒为满宽 1.0，中段宽度与书写速度无关。
+    std::snprintf(buf, sizeof(buf), "(慢=%.1f 中=%.1f 快=%.1f 笔宽=8)", slowMid, midMid, fastMid);
+    check(qAbs(slowMid - midMid) < 1.5 && qAbs(midMid - fastMid) < 1.5
+              && qAbs(fastMid - 8.0) < 1.6,
+          "S1 行笔宽度恒为满宽（与速度无关）", buf);
 
-    std::snprintf(buf, sizeof(buf), "(末端=%.1f 行笔=%.1f)", fastTail, fastMid);
-    check(fastTail <= fastMid + 0.5, "S2 快写末端不宽于行笔", buf);
-
-    // 鸿合为线性映射（k = 1 - v/3.5）：中速与慢写接近，只有接近 3.5px/ms 才明显收细。
-    std::snprintf(buf, sizeof(buf), "(中=%.1f 慢=%.1f 快=%.1f)", midMid, slowMid, fastMid);
-    check(midMid <= slowMid + 0.5 && fastMid <= midMid - 0.5,
-          "S3 宽度随速度单调收细（鸿合线性映射）", buf);
+    // 收锋窗口 = 末点向前 100ms：快写 100ms 走 100px（收窄段长），
+    // 慢写 100ms 只走 12.5px（收窄段短），两端都收到末点的半宽。
+    std::snprintf(buf, sizeof(buf), "(末端：快=%.1f 慢=%.1f；x=1750：快=%.1f 慢=%.1f)",
+                  fastTail, slowTail, fastNear, slowNear);
+    check(fastTail < fastMid - 1.5 && slowTail < slowMid - 1.0 && fastNear < slowNear - 1.0,
+          "S2 末尾收锋：快写尾长、慢写尾短", buf);
 
     const QVector<Stroke> strokes = store.pageStrokes(0);
     check(strokes.size() == 3, "S4a 三条笔迹均已入库");
-    qreal fastLastP = 1.0, slowLastP = 1.0;
-    if (strokes.size() == 3) {
+    qreal fastLastP = 1.0, slowLastP = 1.0, fastBodyP = 1.0, slowBodyP = 1.0;
+    if (strokes.size() == 3 && !strokes[2].points.isEmpty() && !strokes[0].points.isEmpty()) {
         // 入库顺序与绘制顺序一致：慢 / 中 / 快
-        slowLastP = strokes[0].points.isEmpty() ? 1.0 : strokes[0].points.last().pressure;
-        fastLastP = strokes[2].points.isEmpty() ? 1.0 : strokes[2].points.last().pressure;
+        slowLastP = strokes[0].points.last().pressure;
+        fastLastP = strokes[2].points.last().pressure;
+        slowBodyP = strokes[0].points[strokes[0].points.size() / 2].pressure;
+        fastBodyP = strokes[2].points[strokes[2].points.size() / 2].pressure;
     }
-    std::snprintf(buf, sizeof(buf), "(快末权重=%.3f 慢末权重=%.3f)", fastLastP, slowLastP);
-    check(fastLastP <= 0.06 && slowLastP <= 0.06,
-          "S4 入库末点：两种速度均收尖（鸿合回锋）", buf);
+    std::snprintf(buf, sizeof(buf), "(快末=%.3f 快行笔=%.3f 慢末=%.3f 慢行笔=%.3f)",
+                  fastLastP, fastBodyP, slowLastP, slowBodyP);
+    // 行笔满宽 1.0；末点收窄到 0.5（半宽圆头），与速度无关。
+    check(qAbs(fastLastP - 0.5) < 0.10 && qAbs(slowLastP - 0.5) < 0.10
+              && qAbs(fastBodyP - 1.0) < 0.05 && qAbs(slowBodyP - 1.0) < 0.05,
+          "S4 末点收窄到 0.5、行笔满宽 1.0", buf);
 
-    // —— S2b 回锋矢量：入库点列末尾必须存在权重递减的回拖段 ——
-    // 鸿合 BackwardTime 在末 100ms 窗口内反向回拖，长度 min(0.5W, 0.05d+0.1)；
-    // 该段长度仅 2px 左右，像素列高不足以降档，因此在此按矢量验证。
+    // 收窄段长度：权重 <0.98 的尾部连续点数。快写 100ms 走 100px，慢写 12.5px。
+    auto taperPts = [](const QVector<InkPoint>& pts) {
+        int c = 0;
+        for (int i = pts.size() - 1; i >= 0 && pts[i].pressure < 0.98; --i)
+            ++c;
+        return c;
+    };
+    const int slowTaper = strokes.isEmpty() ? 0 : taperPts(strokes[0].points);
+    const int fastTaper = strokes.size() > 2 ? taperPts(strokes[2].points) : 0;
+    std::snprintf(buf, sizeof(buf), "(快收窄点数=%d 慢收窄点数=%d)", fastTaper, slowTaper);
+    check(fastTaper > slowTaper * 2 && slowTaper >= 2,
+          "S4b 收窄段长度随末尾速度增大", buf);
+
+    // 起笔圆：鸿合 startCreate 半径 W/10（直径 0.2W）。轻点（未移动）保留小圆；
+    // 一旦移动，起笔点变成回锋窗口起点 → 满宽。
     {
-        int taperPts = 0;
-        if (strokes.size() == 3 && !strokes[2].points.isEmpty()) {
-            const auto& pts = strokes[2].points;
-            const qreal bodyP = pts[pts.size() / 2].pressure;
-            for (int i = pts.size() - 1; i >= 0 && i >= pts.size() - 60; --i) {
-                if (pts[i].pressure < bodyP * 0.5)
-                    ++taperPts;
-                else
-                    break;
-            }
-        }
-        std::snprintf(buf, sizeof(buf), "(回锋点数=%d)", taperPts);
-        check(taperPts >= 3, "S2b 入库含权重递减的回锋点（鸿合回拖）", buf);
+        const int kTapY = 960;
+        QPointF p(400, kTapY + 0.5);
+        QMouseEvent press(QEvent::MouseButtonPress, p, p, p, Qt::LeftButton,
+                          Qt::LeftButton, Qt::NoModifier);
+        press.setTimestamp(++t);
+        handler.onMouseEvent(&press);
+        QMouseEvent rel(QEvent::MouseButtonRelease, p, p, p, Qt::LeftButton,
+                        Qt::NoButton, Qt::NoModifier);
+        rel.setTimestamp(t += 8);
+        handler.onMouseEvent(&rel);
+        QThread::msleep(200);
+        const QVector<Stroke> all = store.pageStrokes(0);
+        const QVector<InkPoint> tp = all.isEmpty() ? QVector<InkPoint>() : all.last().points;
+        const qreal tapW = tp.isEmpty() ? 0.0 : tp.first().pressure;
+        std::snprintf(buf, sizeof(buf), "(轻点权重=%.2f 期望=0.20)", tapW);
+        check(qAbs(tapW - 0.20) < 0.03, "S1b 起笔圆直径 0.2W（半径 W/10）", buf);
     }
 
     // —— S6 书写中连续性（用户实测 bug 的回归）——
@@ -343,8 +371,10 @@ int main(int argc, char** argv)
         QThread::msleep(300);
     }
 
-    // —— S10 停顿后抬笔：鸿合回锋按末 100ms 时间窗无条件执行，停顿不豁免 ——
-    // 因此"写得快但停住再抬笔"同样收尖，不再保留行笔宽度。
+    // —— S10 末尾停留：鸿合"画完在结尾停留一会"→ 收锋窗口内没有位移 →
+    // 不生成回锋，末点保持满宽（钝圆头，对应实物图三）——
+    // 机制：抬手事件距最后一帧很远，release 点把 100ms 窗口整体推到其后，
+    // 窗口内弧长≈0 → applyBackwardTaper 整段恢复满宽。
     {
         const int kPauseY = 1020;
         QPointF p0(100, kPauseY + 0.5);
@@ -359,20 +389,21 @@ int main(int argc, char** argv)
             mv.setTimestamp(t += 8);
             handler.onMouseEvent(&mv);
         }
-        QPointF p1(1800, kPauseY + 0.5);
+        // 停留 200ms 后在原地抬手（release 与末点相距几像素，时间差 >100ms）。
+        QPointF p1(1803, kPauseY + 0.5);
         QMouseEvent rel(QEvent::MouseButtonRelease, p1, p1, p1, Qt::LeftButton,
                         Qt::NoButton, Qt::NoModifier);
-        rel.setTimestamp(t += 200);   // 抬笔前停顿 200ms
+        rel.setTimestamp(t += 200);
         handler.onMouseEvent(&rel);
         QThread::msleep(300);
 
         const QVector<Stroke> all = store.pageStrokes(0);
         const QVector<InkPoint> pts = all.isEmpty() ? QVector<InkPoint>() : all.last().points;
         const qreal lastW = pts.isEmpty() ? 0.0 : pts.last().pressure;
-        // 鸿合 BackwardTime 不区分抬笔前是否停顿，末点权重一律收到 0。
         const qreal bodyW = pts.isEmpty() ? 0.0 : pts[pts.size() / 2].pressure;
         std::snprintf(buf, sizeof(buf), "(末点=%.3f 行笔=%.3f)", lastW, bodyW);
-        check(bodyW > 0.0 && lastW <= 0.06, "S10 停顿后抬笔仍按鸿合回锋收尖", buf);
+        check(bodyW > 0.0 && lastW > 0.95 && qAbs(lastW - bodyW) < 0.05,
+              "S10 末尾停留不收锋（钝圆头，图三）", buf);
     }
 
     // 翻页重建后对比每列 alpha 总和：实时像素必须与入库矢量同源。

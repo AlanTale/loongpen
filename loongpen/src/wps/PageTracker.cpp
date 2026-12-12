@@ -138,13 +138,23 @@ void PageTracker::submitAuthoritativePage(int page, const QString& source)
                  page, source.toUtf8().constData());
         return;
     }
+    // 只约束两个权威来源；legacy-infer 是现场应急开关的本地推算，不做此限制。
+    const bool authoritativeSource = (source == QLatin1String("wps-addon")
+                                      || source == QLatin1String("dbus"));
+    // D-Bus 在编辑态同样按节拍轮询页码属性，未放映时常见读数为 0。0 不是
+    // WPS 合法物理页（SlideIndex 从 1 起），若采纳会刷新权威页码新鲜度，
+    // 进入放映时 beginSession 会把 0 当作"已确认起始页"保留，教师立即书写的
+    // 笔迹落到不存在的页 0。加载项来源不在此列：其 0 与会话起点（页 0）同义，
+    // 且 WPS 真机 begin/slideNext 必带真实页码（>=1）。
+    // legacy-infer 是本地应急推算，仍允许 0（首页"上一页"的钳位结果）。
+    if (source == QLatin1String("dbus") && page < 1) {
+        LP_DEBUG("PAGE", "丢弃 D-Bus 编辑态占位页码 %d", page);
+        return;
+    }
     // 与已确认总页数交叉校验：WPS 的 SlideIndex 是 1 起、且不会超过
     // Slides.Count。越界值只可能来自异常上报（加载项读到半切换态）或被
     // 伪造的回环事件——若采纳，批注会被切到一个不存在的页（当前页笔迹
     // 瞬间"消失"，且此后要等下一次真实翻页才回来）。
-    // 只约束两个权威来源；legacy-infer 是现场应急开关的本地推算，不做此限制。
-    const bool authoritativeSource = (source == QLatin1String("wps-addon")
-                                      || source == QLatin1String("dbus"));
     if (authoritativeSource && m_totalPages > 0
         && (page < 1 || page > m_totalPages)) {
         LP_DEBUG("PAGE", "丢弃超出总页数范围（1~%d）的页码 %d（来源 %s）",

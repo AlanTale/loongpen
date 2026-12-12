@@ -160,8 +160,8 @@ static void drawRibbon(QPainter& p, const QVector<InkPoint>& pts, const QColor& 
     if (pts.isEmpty())
         return;
     constexpr qreal kMinWidthRatio = 0.20;
-    auto halfWidthAt = [basePhys](const InkPoint& ip) {
-        const qreal ratio = kMinWidthRatio + (1.0 - kMinWidthRatio) * ip.pressure;
+    auto halfWidthAt = [basePhys, kMinWidthRatio](const InkPoint& ip) {
+        const qreal ratio = qMax(ip.pressure, kMinWidthRatio);
         return qMax(basePhys * ratio, 1.0) * 0.5;
     };
     auto toPixel = [&phys](const InkPoint& ip) {

@@ -7,13 +7,18 @@
 #include "ui/Icons.h"
 
 #include <QCoreApplication>
+#include <QFontMetrics>
 #include <QFrame>
 #include <QGridLayout>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMessageBox>
+#include <QProgressBar>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QScrollArea>
+#include <QSizePolicy>
 #include <QSysInfo>
 #include <QVBoxLayout>
 
@@ -43,8 +48,9 @@ QFrame* makeCard(const QString& title, const QString& objectName, QWidget* paren
 
 } // namespace
 
-AboutPage::AboutPage(QWidget* parent)
-    : QWidget(parent)
+AboutPage::AboutPage(const UpdateHooks& hooks, QWidget* parent)
+    : QWidget(parent),
+      m_hooks(hooks)
 {
     setObjectName(QStringLiteral("aboutPage"));
 
@@ -98,7 +104,15 @@ AboutPage::AboutPage(QWidget* parent)
     auto* infoLayout = new QVBoxLayout(infoCard);
     infoLayout->setContentsMargins(16, 16, 16, 16);
     infoLayout->setSpacing(12);
-    infoLayout->addWidget(makeLabel(QStringLiteral("版本信息"), "cardTitle"));
+    // 标题行右侧放「重置」，右边界与下方「关闭自动更新」按钮对齐
+    auto* infoHead = new QHBoxLayout;
+    infoHead->setSpacing(8);
+    infoHead->addWidget(makeLabel(QStringLiteral("版本信息"), "cardTitle"));
+    infoHead->addStretch();
+    m_resetButton = new QPushButton(QStringLiteral("重置"));
+    m_resetButton->setObjectName(QStringLiteral("aboutResetButton"));
+    infoHead->addWidget(m_resetButton);
+    infoLayout->addLayout(infoHead);
 
     auto* infoGrid = new QGridLayout;
     infoGrid->setHorizontalSpacing(12);
@@ -119,7 +133,7 @@ AboutPage::AboutPage(QWidget* parent)
     infoLayout->addLayout(infoGrid);
     layout->addWidget(infoCard);
 
-    // —— 更新占位 ——
+    // —— 自动更新 ——
     auto* updateCard = new QFrame;
     updateCard->setObjectName(QStringLiteral("aboutUpdateCard"));
     updateCard->setProperty("role", "card");
@@ -130,23 +144,96 @@ AboutPage::AboutPage(QWidget* parent)
 
     auto* updateRow = new QHBoxLayout;
     updateRow->setSpacing(16);
-    updateRow->addWidget(makeLabel(QStringLiteral("当前版本 %1").arg(version), "fieldValue"));
-    updateRow->addWidget(makeLabel(QStringLiteral("最新版本 —"), "muted"));
+    m_currentLabel = makeLabel(QStringLiteral("当前版本 %1").arg(version), "fieldValue");
+    m_currentLabel->setObjectName(QStringLiteral("aboutUpdateCurrent"));
+    m_latestLabel = makeLabel(QStringLiteral("最新版本 —"), "muted");
+    m_latestLabel->setObjectName(QStringLiteral("aboutUpdateLatest"));
+    updateRow->addWidget(m_currentLabel);
+    updateRow->addWidget(m_latestLabel);
     updateRow->addStretch();
-    auto* updateButton = new QPushButton(QStringLiteral("检查更新"));
-    updateButton->setObjectName(QStringLiteral("aboutUpdateButton"));
-    updateRow->addWidget(updateButton);
+    m_checkButton = new QPushButton(QStringLiteral("检查更新"));
+    m_checkButton->setObjectName(QStringLiteral("aboutUpdateButton"));
+    updateRow->addWidget(m_checkButton);
+    m_toggleButton = new QPushButton(QStringLiteral("关闭自动更新"));
+    m_toggleButton->setObjectName(QStringLiteral("aboutUpdateToggle"));
+    updateRow->addWidget(m_toggleButton);
     updateLayout->addLayout(updateRow);
 
-    auto* updateStatus = makeLabel(QString(), "muted");
-    updateStatus->setObjectName(QStringLiteral("aboutUpdateStatus"));
-    updateStatus->setVisible(false);
-    updateLayout->addWidget(updateStatus);
-    connect(updateButton, &QPushButton::clicked, this, [updateStatus, version]() {
-        updateStatus->setText(
-            QStringLiteral("更新功能开发中，当前版本 %1").arg(version));
-        updateStatus->setVisible(true);
+    m_statusLabel = makeLabel(QString(), "muted");
+    m_statusLabel->setObjectName(QStringLiteral("aboutUpdateStatus"));
+    m_statusLabel->setVisible(false);
+    updateLayout->addWidget(m_statusLabel);
+
+    m_notesLabel = makeLabel(QString(), "muted");
+    m_notesLabel->setObjectName(QStringLiteral("aboutUpdateNotes"));
+    m_notesLabel->setVisible(false);
+    updateLayout->addWidget(m_notesLabel);
+
+    m_lastCheckLabel = makeLabel(QString(), "muted");
+    m_lastCheckLabel->setObjectName(QStringLiteral("aboutUpdateLastCheck"));
+    m_lastCheckLabel->setVisible(false);
+    updateLayout->addWidget(m_lastCheckLabel);
+
+    auto* installRow = new QHBoxLayout;
+    installRow->setSpacing(10);
+    m_progress = new QProgressBar(updateCard);
+    m_progress->setObjectName(QStringLiteral("aboutUpdateProgress"));
+    m_progress->setRange(0, 100);
+    m_progress->setTextVisible(false);   // 百分比用独立文字展示，避免压在色块上
+    m_progress->setVisible(false);
+    installRow->addWidget(m_progress, 1);
+    m_progressText = makeLabel(QString(), "muted");
+    m_progressText->setObjectName(QStringLiteral("aboutUpdatePercent"));
+    m_progressText->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    m_progressText->setFixedWidth(40);
+    m_progressText->setVisible(false);
+    installRow->addWidget(m_progressText);
+    m_installButton = new QPushButton(QStringLiteral("立即更新"));
+    m_installButton->setObjectName(QStringLiteral("aboutUpdateInstall"));
+    // 尺寸跟随文字（与上方「检查更新」一致），右对齐且不因进度条隐藏而拉伸
+    m_installButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    m_installButton->setVisible(false);
+    installRow->addWidget(m_installButton, 0, Qt::AlignRight);
+    updateLayout->addLayout(installRow);
+
+    connect(m_checkButton, &QPushButton::clicked, this, [this]() {
+        if (m_hooks.check)
+            m_hooks.check();
     });
+    connect(m_installButton, &QPushButton::clicked, this, [this]() {
+        if (m_hooks.install)
+            m_hooks.install();
+    });
+    connect(m_toggleButton, &QPushButton::clicked, this, [this]() {
+        if (m_hooks.toggleEnabled)
+            m_hooks.toggleEnabled();
+    });
+    connect(m_resetButton, &QPushButton::clicked, this, [this]() {
+        if (!m_hooks.reset)
+            return;
+
+        QMessageBox box(this);
+        box.setIcon(QMessageBox::Question);
+        box.setWindowTitle(QStringLiteral("重置"));
+        box.setText(QStringLiteral("将软件恢复到初始状态？"));
+        box.setInformativeText(QStringLiteral(
+            "将清除自动更新设置与已下载的更新包，重新安装 WPS 加载项，"
+            "并把服务开关恢复为开启。"));
+        QPushButton* confirm =
+            box.addButton(QStringLiteral("重置"), QMessageBox::AcceptRole);
+        QPushButton* cancel =
+            box.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
+        box.setDefaultButton(cancel);   // 破坏性操作默认落在「取消」
+        box.exec();
+        if (box.clickedButton() != confirm)
+            return;
+
+        m_hooks.reset();
+        // 立即用最新状态刷新本页，不必等设置窗的 1s 轮询
+        if (m_hooks.status)
+            setUpdateView(m_hooks.status());
+    });
+
     layout->addWidget(updateCard);
 
     // —— 第三方组件 ——
@@ -161,6 +248,83 @@ AboutPage::AboutPage(QWidget* parent)
     layout->addStretch();
     scroll->setWidget(content);
     root->addWidget(scroll);
+}
+
+void AboutPage::setUpdateView(const UpdateView& view)
+{
+    const QString current = view.currentVersion.isEmpty()
+                                ? QCoreApplication::applicationVersion()
+                                : view.currentVersion;
+    m_currentLabel->setText(QStringLiteral("当前版本 %1").arg(
+        current.isEmpty() ? QStringLiteral("—") : current));
+
+    m_latestLabel->setText(view.latestVersion.isEmpty()
+                               ? QStringLiteral("最新版本 —")
+                               : QStringLiteral("最新版本 %1").arg(view.latestVersion));
+
+    QString status = view.stateText;
+    if (!view.detail.isEmpty())
+        status = status.isEmpty() ? view.detail
+                                  : status + QStringLiteral("\n") + view.detail;
+    m_statusLabel->setText(status);
+    m_statusLabel->setVisible(!status.isEmpty());
+
+    m_notesLabel->setText(view.notes);
+    m_notesLabel->setVisible(!view.notes.isEmpty());
+    syncNotesHeight();
+
+    m_lastCheckLabel->setText(view.lastCheck.isEmpty()
+                                  ? QString()
+                                  : QStringLiteral("最近检查：%1").arg(view.lastCheck));
+    m_lastCheckLabel->setVisible(!view.lastCheck.isEmpty());
+
+    if (view.progress >= 0) {
+        const int value = qBound(0, view.progress, 100);
+        m_progress->setValue(value);
+        m_progress->setVisible(true);
+        m_progressText->setText(QStringLiteral("%1%").arg(value));
+        m_progressText->setVisible(true);
+    } else {
+        m_progress->setVisible(false);
+        m_progressText->setVisible(false);
+    }
+
+    m_checkButton->setEnabled(view.enabled && !view.busy && view.canCheck);
+    m_toggleButton->setText(view.enabled ? QStringLiteral("关闭自动更新")
+                                         : QStringLiteral("开启自动更新"));
+    m_toggleButton->setEnabled(!view.busy);
+    m_installButton->setText(view.actionText.isEmpty() ? QStringLiteral("立即更新")
+                                                       : view.actionText);
+    m_installButton->setVisible(view.enabled && view.canInstall);
+    m_installButton->setEnabled(view.enabled && view.canInstall && !view.busy);
+    if (m_resetButton)
+        m_resetButton->setEnabled(!view.busy);
+}
+
+// QLabel 开启 wordWrap 后自动高度常算少，末尾行会被裁掉；
+// 按当前宽度用 QFontMetrics 精确计算换行高度并写入最小高度。
+void AboutPage::syncNotesHeight()
+{
+    if (!m_notesLabel)
+        return;
+    if (m_notesLabel->text().isEmpty()) {
+        m_notesLabel->setMinimumHeight(0);
+        return;
+    }
+    const int width = m_notesLabel->width();
+    if (width <= 0)
+        return;   // 尚未完成首次排版，等 resizeEvent 再算
+    const QFontMetrics fm(m_notesLabel->font());
+    const QRect bound = fm.boundingRect(QRect(0, 0, width, QWIDGETSIZE_MAX),
+                                        Qt::TextWordWrap | Qt::AlignLeft,
+                                        m_notesLabel->text());
+    m_notesLabel->setMinimumHeight(bound.height() + 2);
+}
+
+void AboutPage::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    syncNotesHeight();
 }
 
 } // namespace lp

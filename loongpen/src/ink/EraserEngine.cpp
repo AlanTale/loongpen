@@ -140,8 +140,16 @@ EraserEngine::EraseResult EraserEngine::erase(const QVector<Stroke>& strokes,
         if (s.erased || s.points.isEmpty())
             continue;   // 废弃段/空段：不复制 → 回收
 
-        const qreal lineWidth = s.baseWidth * dpr;                  // 物理px
-        const qreal threshold = capsuleWidth * 0.5 + lineWidth * 0.5;
+        // 软笔行笔权重最高可达 2.0（半径 = baseWidth），硬笔恒为 1.0。
+        // 命中阈值必须按该笔的实际最大权重取半宽：若沿用 W/2，软笔粗笔迹的
+        // 外缘视觉上已被覆盖却判为未命中，表现为“橡皮擦不掉粗线边缘”。
+        qreal maxP = 1.0;
+        for (const InkPoint& ip : s.points)
+            maxP = qMax(maxP, ip.pressure);
+        if (maxP > 2.0)
+            maxP = 2.0;
+        const qreal halfLine = s.baseWidth * dpr * maxP * 0.5;      // 物理px
+        const qreal threshold = capsuleWidth * 0.5 + halfLine;
 
         // 快速剔除：笔迹包围盒与橡皮路径包围盒均外扩判定阈值后再判相交。
         // 两侧都必须外扩：正交拖拽的橡皮路径包围盒是零宽或零高的退化矩形，
@@ -169,7 +177,14 @@ EraserEngine::EraseResult EraserEngine::erase(const QVector<Stroke>& strokes,
             const QPointF pt = strokePx[j];
             if (!pathBox.contains(pt))
                 continue;
-            if (minDistToPathSq(pt, pathPx) <= threshold * threshold) {
+            // 逐点按该点的实际权重取半宽：软笔同一笔内粗细变化大（起笔 1px、
+            // 停顿 2W），沿用整笔最大权重会让细段在视觉范围外就被擦掉。
+            qreal pj = s.points[j].pressure;
+            if (pj > 2.0)
+                pj = 2.0;
+            const qreal thrJ = capsuleWidth * 0.5
+                               + s.baseWidth * dpr * qMax(pj, 0.2) * 0.5;
+            if (minDistToPathSq(pt, pathPx) <= thrJ * thrJ) {
                 covered[j] = 1;
                 anyCovered = true;
             }
@@ -231,6 +246,11 @@ EraserEngine::EraseResult EraserEngine::erase(const QVector<Stroke>& strokes,
                     sub.points = s.points.mid(runStart, len);
                     sub.baseWidth = s.baseWidth;
                     sub.color = s.color;
+                    // 保留书写期 id：抬笔入库与 EndStroke 处理之间存在短窗口，
+                    // 此刻原笔迹仍在渲染活动表中。renderStrokes 依靠
+                    // "入库副本 strokeId 命中活动表则跳过"避免同一笔被画两次；
+                    // 子段丢失 id 会让这段窗口内出现双重绘制/收锋变粗。
+                    sub.strokeId = s.strokeId;
                     sub.erased = false;
                     recomputeStrokeBBox(sub);   // 子段点列已变化：缓存必须重算
                     result.strokes.append(sub);

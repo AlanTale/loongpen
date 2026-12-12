@@ -25,7 +25,7 @@ wsl -d Ubuntu -u root -- bash /mnt/d/.wuzhou_app/AI/PPT/.trae/test/lp-final.sh -
 
 入口逐个脚本汇总退出码，末尾输出「执行脚本数 / 失败数」，任一失败则整体退出码非 0。
 
-## 核心套件（默认 13 个）
+## 核心套件（默认 14 个）
 
 | 脚本 | 覆盖 |
 | --- | --- |
@@ -40,8 +40,9 @@ wsl -d Ubuntu -u root -- bash /mnt/d/.wuzhou_app/AI/PPT/.trae/test/lp-final.sh -
 | `lp-cmd-channel-test.sh` | 命令走加载项官方 JSAPI；通道建立后超时/离线只丢弃，不回退 XTEST |
 | `lp-ink-unit.sh` | 渲染层单元：DPR=2 脏区逻辑坐标、非当前页擦除回写矢量 |
 | `lp-ribbon-check.sh` | 变宽笔迹无镂空、边缘抗锯齿、恒压线宽一致、抑抖有效 |
-| `lp-softpen-profile.sh` | 速度→宽度、快写收锋、实时合成与翻页重建一致 |
-| `lp-settings-smoke.sh` | 设置界面：三页导航/主页状态/重新检测/安装状态映射/教程与关于内容；Xvfb 后台启动不弹设置、`--show-settings` 唤起/首次打开、Esc 关闭 |
+| `lp-softpen-profile.sh` | 软笔剖面：行笔恒宽（与速度无关）、末尾 100ms 时间窗回锋（快写尾长/慢写尾短）、末点权重 0.5、起笔圆 0.2W、末尾停留不收锋（钝圆头）、实时与重建一致 |
+| `lp-update-unit.sh` | 自动更新：版本比较、清单严格校验、资产选择、12:00-14:00/18:00-19:00 时间窗、root 助手白名单与哈希边界、关于页「重置」清配置与缓存 |
+| `lp-settings-smoke.sh` | 设置界面：三页导航/主页状态/更新卡片/重新检测/安装状态映射/教程与关于内容/重置按钮对齐与取消、确认分支；Xvfb 后台启动不弹设置、`--show-settings` 唤起/首次打开、Esc 关闭 |
 
 ## 扩展套件（`--full` 追加）
 

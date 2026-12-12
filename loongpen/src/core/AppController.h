@@ -75,6 +75,11 @@ public:
     bool serviceEnabled() const { return m_serviceEnabled; }
     bool setServiceEnabled(bool enabled);
 
+    // 自动更新前置检查：是否正在全屏放映 / 是否有进行中的批注笔迹。
+    // 放映中禁止安装（不打断课堂）；笔迹进行中延后安装（避免安装瞬间丢笔）。
+    bool slideshowActive() const;
+    bool hasActiveStrokes() const;
+
 signals:
     // UI 存在性变化（进入/退出放映）：供托盘指示器等外部观察者联动状态
     void uiActiveChanged(bool active);

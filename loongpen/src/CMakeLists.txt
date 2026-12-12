@@ -12,6 +12,7 @@ if(X11_FOUND)
     add_subdirectory(x11)
 endif()
 add_subdirectory(ui)
+add_subdirectory(update)
 
 set(LOONGPEN_SOURCES
     main.cpp
@@ -32,9 +33,11 @@ target_link_libraries(loongpen PRIVATE
     lpink
     lpwps
     lpui
+    lpupdate
     Qt6::Widgets
     Qt6::DBus
     Qt6::Gui
+    Qt6::Network
 )
 
 # X11 窗口同步模块为运行必需（叠加层/输入穿透/窗口跟踪均在其中）；

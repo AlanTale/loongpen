@@ -125,6 +125,23 @@ cp "${ADDON_SRC}/index.html" "${ADDON_SRC}/main.js" \
    "${ADDON_SRC}/install-wps-addon.sh" \
    "${STAGE_DIR}/usr/lib/loongpen/wps-addon/"
 
+# 自动更新：root 助手 + polkit 授权策略。
+# 主程序下载并校验后复制到 /var/tmp/loongpen-update/<uid>/，再经 pkexec 调用；
+# 助手只接受白名单目录 + SHA-256 匹配的本地 deb（docs/auto-update.md 第 9 节）。
+mkdir -p "${STAGE_DIR}/usr/lib/loongpen" "${STAGE_DIR}/usr/share/polkit-1/actions"
+cp "${PKG_ROOT}/debian/loongpen-updater" \
+   "${STAGE_DIR}/usr/lib/loongpen/loongpen-updater"
+cp "${PKG_ROOT}/debian/local.loongpen.updater.policy" \
+   "${STAGE_DIR}/usr/share/polkit-1/actions/local.loongpen.updater.policy"
+
+# 可选：系统级更新配置（含无人值守安装密码）。本地部署文件不入库，存在时才随包分发。
+if [ -f "${PROJ_ROOT}/config/update.ini" ]; then
+    mkdir -p "${STAGE_DIR}/etc/loongpen"
+    cp "${PROJ_ROOT}/config/update.ini" "${STAGE_DIR}/etc/loongpen/update.ini"
+    # 登记为 conffile：升级时保留管理员改过的密码/源配置，不静默覆盖
+    printf '%s\n' "/etc/loongpen/update.ini" >> "${DEB_DIR}/DEBIAN/conffiles"
+fi
+
 # systemd user 服务随文档附带一份，供无 root 用户/用户目录安装时自行复制
 # （步骤见 BUILD.md 第 4.4 节；deb 安装场景用 /usr/lib/systemd/user/ 下的副本）
 cp "${PROJ_ROOT}/config/loongpen.service" \
@@ -166,6 +183,7 @@ find "${DEB_DIR}" -type d -exec chmod 755 {} +
 find "${DEB_DIR}" -type f -exec chmod 644 {} +
 chmod 755 "${DEB_DIR}/usr/bin/loongpen" \
           "${DEB_DIR}/usr/lib/loongpen/wps-addon/install-wps-addon.sh" \
+          "${DEB_DIR}/usr/lib/loongpen/loongpen-updater" \
           "${DEB_DIR}/DEBIAN/postinst" "${DEB_DIR}/DEBIAN/prerm"
 
 # ---------------------------------------------------------------------------

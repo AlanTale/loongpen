@@ -10,8 +10,11 @@
 # 产物布局：
 #   /usr/bin/loongpen                    wrapper（设 QT_PLUGIN_PATH / LD_LIBRARY_PATH）
 #   /usr/lib/loongpen/bin/loongpen       真实二进制（glibc 2.31 兼容）
-#   /usr/lib/loongpen/lib/               Qt6 四库 + XcbQpa + 全部非 glibc 依赖
+#   /usr/lib/loongpen/lib/               Qt6 运行库（Core/Gui/Widgets/DBus/Network/XcbQpa）
+#                                        + 全部非 glibc 依赖 + libssl/libcrypto
 #   /usr/lib/loongpen/plugins/platforms/libqxcb.so
+#   /usr/lib/loongpen/plugins/tls/libqopensslbackend.so   HTTPS（自动更新）
+#   /usr/lib/loongpen/loongpen-updater   root 安装助手（pkexec 调用）
 #   /usr/lib/loongpen/wps-addon/         WPS 演示加载项（真实页码来源，见 -h 说明）
 # ============================================================================
 set -euo pipefail
@@ -118,14 +121,39 @@ exec "$SELF_DIR/../lib/loongpen/bin/loongpen" "$@"
 EOF
 chmod 755 "$PKG/usr/bin/loongpen"
 
-# Qt 库（明确列举所需四库 + xcb 平台后端库；关键件缺失即中止，防不完整 deb 出厂）
-for l in Core Gui Widgets DBus XcbQpa; do
+# Qt 库（明确列举所需库 + xcb 平台后端库；关键件缺失即中止，防不完整 deb 出厂）
+for l in Core Gui Widgets DBus Network XcbQpa; do
     cp -a "$FOCAL$QTLIB"/libQt6"$l".so.6* "$PKG$LIBDIR/lib/" \
         || { echo "FATAL: libQt6$l 缺失"; exit 2; }
 done
 # 平台插件
 cp -a "$FOCAL$QTPLUGINS/platforms"/libqxcb.so* "$PKG$LIBDIR/plugins/platforms/" \
     || { echo "FATAL: xcb 平台插件缺失"; exit 2; }
+
+# ---------------------------------------------------------------------------
+# 2a1. HTTPS 支持：OpenSSL TLS 后端插件 + libssl/libcrypto
+#
+# /opt/qt6 必须以 -openssl-runtime 重新配置编译（见 packaging/qt-focal-build.sh），
+# 否则 QtNetwork 里 QT_NO_SSL 生效，插件也不存在，自动更新访问 HTTPS 会失败。
+# 插件通过 QLibrary 在运行时加载 libssl/libcrypto，ldd 看不到这层依赖，
+# 必须显式打进包内（wrapper 的 LD_LIBRARY_PATH 会让插件优先加载随包副本）。
+# ---------------------------------------------------------------------------
+step "HTTPS（OpenSSL TLS 后端）"
+mkdir -p "$PKG$LIBDIR/plugins/tls"
+[ -f "$FOCAL$QTPLUGINS/tls/libqopensslbackend.so" ] || {
+    cat >&2 <<MSG
+FATAL: 缺少 OpenSSL TLS 后端插件 $FOCAL$QTPLUGINS/tls/libqopensslbackend.so
+       /opt/qt6 需以 -openssl-runtime 配置重新编译（并安装 libssl-dev）：
+         packaging/qt-focal-build.sh
+       否则自包含包的自动更新无法访问 HTTPS 更新源。
+MSG
+    exit 2
+}
+cp -a "$FOCAL$QTPLUGINS/tls/libqopensslbackend.so" "$PKG$LIBDIR/plugins/tls/"
+for ssl_lib in libssl.so.1.1 libcrypto.so.1.1; do
+    cp -L "$FOCAL/usr/lib/x86_64-linux-gnu/$ssl_lib" "$PKG$LIBDIR/lib/" \
+        || { echo "FATAL: $ssl_lib 缺失（chroot 需安装 libssl1.1/libcrypto1.1）"; exit 2; }
+done
 
 # ---------------------------------------------------------------------------
 # 2b. 菜单入口与图标（开始菜单可见性修复）
@@ -211,6 +239,26 @@ cp "$SRC/packaging/wps-addon/index.html" \
    "$PKG$LIBDIR/wps-addon/"
 
 # ---------------------------------------------------------------------------
+# 2b1b. 自动更新 root 助手与 polkit 策略
+#
+# 与普通 deb 链使用同一批打包输入；主程序下载并校验后复制到
+# /var/tmp/loongpen-update/<uid>/，再经 pkexec 调用助手安装。
+# ---------------------------------------------------------------------------
+step "自动更新组件"
+mkdir -p "$PKG/usr/share/polkit-1/actions"
+cp "$SRC/packaging/debian/loongpen-updater" "$PKG$LIBDIR/loongpen-updater"
+cp "$SRC/packaging/debian/local.loongpen.updater.policy" \
+   "$PKG/usr/share/polkit-1/actions/"
+
+# 可选：系统级更新配置（含无人值守安装密码）。本地部署文件不入库，存在时才随包分发。
+if [ -f "$SRC/config/update.ini" ]; then
+    mkdir -p "$PKG/etc/loongpen"
+    cp "$SRC/config/update.ini" "$PKG/etc/loongpen/update.ini"
+    # 登记为 conffile：升级时保留管理员改过的密码/源配置，不静默覆盖
+    printf '%s\n' "/etc/loongpen/update.ini" >> "$PKG/DEBIAN/conffiles"
+fi
+
+# ---------------------------------------------------------------------------
 # 2b2. 文档
 #
 # 自包含 deb 是实际交付物，而 FAQ 内多处引用 BUILD.md/FAQ.md 等相对路径文档
@@ -268,7 +316,7 @@ step "收集依赖（迭代至闭合）"
 # $QTLIB/plugins/... ，该路径在 chroot 内不存在 → 插件自身依赖不进入本次
 # 迭代收集；依赖闭合校验只在 chroot 内查 "not found"，宿主已存在的同名库
 # 查不出来，属静默漏库风险。这里改为与拷贝来源一致的 $QTPLUGINS。
-QUEUE="/root/loongpen-bin $QTPLUGINS/platforms/libqxcb.so"
+QUEUE="/root/loongpen-bin $QTPLUGINS/platforms/libqxcb.so $QTPLUGINS/tls/libqopensslbackend.so"
 # nullglob：Qt 库 glob 无匹配时不把字面量混进扫描队列；空则包不完整，直接中止
 shopt -s nullglob
 QT6_LIBS=("$FOCAL$QTLIB"/libQt6*.so.6)
@@ -330,13 +378,14 @@ step "生成 control"
 # 内容中不含其他 $ / 反引号，无意外展开风险。
 cat > "$PKG/DEBIAN/control" <<EOF
 Package: loongpen
-Version: 1.0.0
+Version: 0.0.1
 Section: utils
 Priority: optional
 Architecture: $DEB_ARCH
 Maintainer: loongpen <dev@loongpen.local>
 Depends: libc6 (>= 2.31), libx11-6, libxcb1, libxext6, libxtst6,
- libfontconfig1, libfreetype6, xkb-data, hicolor-icon-theme
+ libfontconfig1, libfreetype6, xkb-data, ca-certificates, hicolor-icon-theme
+Recommends: policykit-1
 Description: 教学一体机低延迟 PPT 批注工具（自包含 Qt 运行时）
  独立进程透明叠加于 WPS 全屏放映之上，脏矩形局部刷新实现低延迟
  多点触控软笔批注。内含 Qt 6.2 运行库，无需系统安装 Qt6。
@@ -358,6 +407,7 @@ find "$PKG" -type d -exec chmod 755 {} +
 find "$PKG" -type f -exec chmod 644 {} +
 chmod 755 "$PKG/usr/bin/loongpen" "$PKG$LIBDIR/bin/loongpen" \
           "$PKG$LIBDIR/install-user-menu.sh" \
+          "$PKG$LIBDIR/loongpen-updater" \
           "$PKG$LIBDIR/wps-addon/install-wps-addon.sh" \
           "$PKG/DEBIAN/postinst" "$PKG/DEBIAN/prerm"
 
