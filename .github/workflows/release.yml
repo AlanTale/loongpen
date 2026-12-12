@@ -1,0 +1,90 @@
+# ============================================================================
+# release.yml —— 推送 v* 标签时构建普通 deb 并发布到 GitHub Release
+#
+# 产物：
+#   loongpen_<版本>_amd64.deb   依赖系统 Qt6（≥ 6.2）
+#   version.json                自动更新用的版本说明（版本/下载地址/校验值）
+#   SHA256SUMS                  安装包校验值
+#
+# 说明：
+#   - 自包含 deb（内置 Qt6 运行时）需要 focal chroot 与预编译的 /opt/qt6，
+#     无法在 GitHub 托管 runner 上复现，暂由维护者本地构建后手工上传到同一 Release；
+#   - 发布前必须同步修改 loongpen/packaging/debian/control 与
+#     loongpen/CMakeLists.txt 的版本号，本流程会校验标签与包版本一致。
+# ============================================================================
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+
+      - name: 安装构建依赖
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            build-essential cmake qt6-base-dev \
+            libx11-dev libxcb1-dev libxext-dev libxtst-dev jq
+
+      - name: 构建普通 deb
+        run: |
+          bash loongpen/packaging/build-deb.sh
+
+      - name: 生成校验值与更新清单
+        run: |
+          set -euo pipefail
+          cd loongpen
+          DEB="$(ls packaging/loongpen_*_amd64.deb | head -1)"
+          VERSION="$(dpkg-deb -f "$DEB" Version)"
+          ARCH="$(dpkg-deb -f "$DEB" Architecture)"
+          if [ "v${VERSION}" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::标签 ${GITHUB_REF_NAME} 与包版本 v${VERSION} 不一致，请先同步版本号"
+            exit 1
+          fi
+          SHA="$(sha256sum "$DEB" | awk '{print $1}')"
+          SIZE="$(stat -c %s "$DEB")"
+          FILE="$(basename "$DEB")"
+          URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${FILE}"
+          printf '%s  %s\n' "$SHA" "$FILE" > SHA256SUMS
+          # 清单协议见 loongpen/docs/auto-update.md 第 5 节：
+          # schema/assets 为客户端解析依据；自包含 deb 由维护者本地上传后，
+          # 需把它的 sha256/size 以 kind=selfcontained 补进本文件的 assets。
+          jq -n \
+            --arg version "$VERSION" \
+            --arg tag "$GITHUB_REF_NAME" \
+            --arg arch "$ARCH" \
+            --arg file "$FILE" \
+            --arg url "$URL" \
+            --arg sha256 "$SHA" \
+            --argjson size "$SIZE" \
+            --arg published_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg notes "$(git log -1 --pretty=%s 2>/dev/null || echo "$GITHUB_REF_NAME")" \
+            '{schema:1, version:$version, tag:$tag, channel:"stable",
+              published_at:$published_at, min_supported:"0.0.1", notes:$notes,
+              assets:[{kind:"system-qt", arch:$arch, file:$file, url:$url,
+                       sha256:$sha256, size:$size}]}' \
+            > version.json
+          cat version.json
+
+      - name: 发布 Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          FILES="loongpen/packaging/loongpen_$(dpkg-deb -f loongpen/packaging/loongpen_*_amd64.deb Version)_amd64.deb loongpen/version.json loongpen/SHA256SUMS"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" $FILES --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" $FILES \
+              --title "$GITHUB_REF_NAME" --generate-notes
+          fi
