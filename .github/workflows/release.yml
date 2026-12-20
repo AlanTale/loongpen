@@ -33,7 +33,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
-            build-essential cmake qt6-base-dev \
+            build-essential cmake qt6-base-dev libgl1-mesa-dev \
             libx11-dev libxcb1-dev libxext-dev libxtst-dev jq
 
       - name: 构建普通 deb
