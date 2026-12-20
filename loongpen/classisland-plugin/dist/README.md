@@ -11,7 +11,7 @@
 
 ## 配置存储
 
-- 配置文件位于 ClassIsland 插件配置目录下的 `course-profiles.json`。
+- 配置文件位于 ClassIsland 插件配置目录下的 `course-profiles.json`（ClassIsland 的插件配置目录为 `<数据根目录>/Config/Plugins/loongpen.coursecollab/`，与插件安装目录分开存放）。
 - 结构包含 `schemaVersion`、`enabled`（总开关“启用协作”）与 `courses`（按课程键保存的独立配置）；旧版本遗留的 `global` 字段会被忽略，全局默认预设已移至 loongpen 设置页并保存在 `pen.ini`。
 - 修改后约 350ms 自动防抖保存，写入采用临时文件加原子替换；退出插件前强制落盘。
 - 若配置文件损坏无法解析，会备份为 `course-profiles.json.corrupt.<yyyyMMddHHmmss>.bak` 并以默认配置继续运行。
@@ -22,7 +22,7 @@
   1. 环境变量 `LOONGPEN_CLASSISLAND_SOCKET`（测试/现场覆盖）
   2. `$XDG_RUNTIME_DIR/loongpen/classisland.sock`
   3. `$XDG_CACHE_HOME/loongpen/classisland.sock`（未设置时为 `~/.cache/loongpen/classisland.sock`）
-- 消息为 UTF-8 编码、按行分隔（每条以 `\n` 结束）、单行紧凑 JSON，协议版本 `v: 1`，字段包括 `v`、`revision`、`state`、`courseKey`、`courseName`、`nextProfile`、`sentAt`，单条消息限制 16384 字节。`nextProfile` 可选携带 `quickColorEnabled`（布尔）与 `quickColors`（从上至下 3 个颜色名，缺省红/蓝/绿）。
+- 消息为 UTF-8 编码、按行分隔（每条以 `\n` 结束）、单行紧凑 JSON，协议版本 `v: 1`，字段包括 `v`、`revision`、`state`、`courseKey`、`courseName`、`nextProfile`、`sentAt`，单条消息限制 16384 字节；`courseKey` 上限 256 字符、`courseName` 上限 128 字符（插件在发送前按 UTF-16 安全截断，不拆分代理对），超出会被 loongpen 整条丢弃。`nextProfile` 可选携带 `quickColorEnabled`（布尔）与 `quickColors`（从上至下 3 个颜色名，缺省红/蓝/绿）。
 - 连接失败时进入 1s 起、上限 5s 的退避重试；连接恢复后立即补发当前快照；稳定连接期间约每 5s 重发同版本快照，供 loongpen 重启后追平。
 
 ## 构建

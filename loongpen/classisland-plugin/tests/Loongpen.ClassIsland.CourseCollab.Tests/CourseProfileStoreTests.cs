@@ -85,6 +85,44 @@ public class CourseProfileStoreTests
     }
 
     [Fact]
+    public void SaveNow_后台保存应归一化副本_不得改写运行中的配置模型()
+    {
+        using var temp = new TempDir();
+        var folder = temp.Combine("config");
+        var key = "g:" + Guid.NewGuid().ToString("D");
+        using var store = new CourseProfileStore(folder);
+        var liveProfile = new CourseProfile
+        {
+            Mode = "pen",
+            PenWidth = 99, // 越界值：落盘前需在副本上归一化为 20
+            QuickColors = new List<string> { "green", "red", "black" }
+        };
+        var liveColors = liveProfile.QuickColors;
+        store.Config.Courses[key] = new CourseProfileEntry
+        {
+            SubjectName = "数学",
+            Enabled = true,
+            Profile = liveProfile
+        };
+
+        store.SaveNow();
+
+        // 运行中模型保持原样（特别是列表实例不得被后台线程替换）
+        Assert.Same(liveColors, liveProfile.QuickColors);
+        Assert.Equal(99, liveProfile.PenWidth);
+        Assert.Equal(new[] { "green", "red", "black" }, liveColors);
+
+        // 落盘内容仍应是归一化后的结果
+        var json = File.ReadAllText(Path.Combine(folder, "course-profiles.json"));
+        Assert.Contains("\"penWidth\": 20", json);
+        Assert.Contains("\"quickColors\"", json);
+
+        using var reloaded = new CourseProfileStore(folder);
+        Assert.Equal(20, reloaded.Config.Courses[key].Profile!.PenWidth);
+        Assert.Equal(new[] { "green", "red", "black" }, reloaded.Config.Courses[key].Profile!.QuickColors);
+    }
+
+    [Fact]
     public void 防抖保存_连续变更应合并为一次写入()
     {
         using var temp = new TempDir();

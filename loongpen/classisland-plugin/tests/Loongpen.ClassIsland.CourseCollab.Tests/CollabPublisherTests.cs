@@ -349,7 +349,7 @@ public class CollabPublisherTests
     }
 
     [Fact]
-    public void 课程名过长时应截断到80字符再发送()
+    public void 课程名过长时应截断到协议上限128字符再发送()
     {
         using var temp = new TempDir();
         var socketPath = temp.Combine("s.sock");
@@ -377,16 +377,17 @@ public class CollabPublisherTests
         Assert.True(server.WaitForCount(1, 3000));
         Assert.True(Wait.Until(() => publisher.Status.Connected, 3000));
         var message = Parse(server.Snapshot()[0]);
-        Assert.Equal(80, message.CourseName.Length);
+        Assert.Equal(CollabMessage.MaxCourseNameLength, message.CourseName.Length);
         Assert.Equal(1, message.Revision);
         Assert.True(message.HasNextProfile);
     }
 
     [Fact]
-    public void 截断课程名后仍超限_应放弃发送并标记失败()
+    public void 课程键过长时应截断到协议上限256字符再发送()
     {
         using var temp = new TempDir();
         var socketPath = temp.Combine("s.sock");
+        using var server = new TestUnixSocketServer(socketPath);
         using var store = new CourseProfileStore(temp.Combine("config"));
         var state = new FakeCourseStateService();
         state.SetSilent(ClassSnapshot(new string('k', 20000), "数学"));
@@ -400,9 +401,12 @@ public class CollabPublisherTests
 
         publisher.Start();
 
-        Assert.True(Wait.Until(() => publisher.Status.LastResultText == "消息过大，已放弃发送", 3000));
-        Assert.False(publisher.Status.Connected);
-        Assert.True(Wait.Until(() => !File.Exists(socketPath), 1000));
+        Assert.True(server.WaitForCount(1, 3000));
+        Assert.True(Wait.Until(() => publisher.Status.Connected, 3000));
+        var message = Parse(server.Snapshot()[0]);
+        Assert.Equal(CollabMessage.MaxCourseKeyLength, message.CourseKey.Length);
+        Assert.Equal(new string('k', 256), message.CourseKey);
+        Assert.Equal(1, message.Revision);
 
         Assert.Null(Record.Exception(() => publisher.Stop()));
     }

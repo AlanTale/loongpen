@@ -142,16 +142,30 @@ void PenSettingsImpl::reset()
     // 放映会话不保留任何参数：走 setter 以复用范围钳制与 changed 信号
     // （值未变时 setter 自身会跳过发信号，不会产生多余刷新）。
     // 笔型例外：回到配置里的默认值（无配置即软笔），用户选择可跨放映保留。
+    // 注意：这里只恢复运行时 m_kind，绝不调用 setPenKind()——后者会持久化写
+    // pen.ini 并改写 m_defaultKind，导致课程预设退出放映时覆盖教师保存的默认笔型。
     setPenColor(QColor(int(kDefaultColorRed), int(kDefaultColorGreen),
                        int(kDefaultColorBlue)));
     setPenWidth(kDefaultPenWidth);
     setEraserSize(kDefaultEraserSize);
+    bool kindChanged = false;
     PenKind kind = kDefaultPenKind;
     {
         QMutexLocker locker(&m_mutex);
         kind = m_defaultKind;
+        if (m_kind != kind) {
+            m_kind = kind;
+            kindChanged = true;
+        }
     }
-    setPenKind(kind);
+    if (kindChanged)
+        emit penKindChanged(kind);
+}
+
+void PenSettingsImpl::syncDefaultPenKind(PenKind kind)
+{
+    QMutexLocker locker(&m_mutex);
+    m_defaultKind = kind;
 }
 
 void PenSettingsImpl::applySessionPreset(PenKind kind, qreal width,

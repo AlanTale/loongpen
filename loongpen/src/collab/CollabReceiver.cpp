@@ -12,10 +12,21 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 
+#include <cerrno>
+#include <cstring>
+#include <sys/stat.h>
+
 namespace lp {
 
 namespace {
-constexpr int kProbeConnectMs = 150;   // 启动时探测已有 socket 是否存活
+constexpr int kProbeConnectMs = 500;   // 启动时探测已有 socket 是否存活
+
+// 在 base 下拼接相对套接字路径：统一消除双斜杠/尾斜杠，确保与插件侧
+// Path.Combine 解析结果逐字符一致（如 XDG_RUNTIME_DIR 带尾斜杠时）。
+QString socketPathUnder(const QString& base)
+{
+    return QDir(base).filePath(QStringLiteral("loongpen/classisland.sock"));
+}
 } // namespace
 
 CollabReceiver::CollabReceiver(QObject* parent)
@@ -38,17 +49,24 @@ QString CollabReceiver::resolveSocketPath()
     // 2) $XDG_RUNTIME_DIR/loongpen/classisland.sock
     const QByteArray runtime = qgetenv("XDG_RUNTIME_DIR");
     if (!runtime.isEmpty())
-        return QString::fromLocal8Bit(runtime) + QStringLiteral("/loongpen/classisland.sock");
+        return socketPathUnder(QString::fromLocal8Bit(runtime));
 
-    // 3) ($XDG_CACHE_HOME ?: $HOME/.cache)/loongpen/classisland.sock
+    // 3) ($XDG_CACHE_HOME ?: ($HOME ?: $USERPROFILE ?: 家目录)/.cache, 无家目录时回退临时目录)
+    //    /loongpen/classisland.sock —— 与插件侧 CollabSocketPath 规则保持逐项一致
     QByteArray base = qgetenv("XDG_CACHE_HOME");
     if (base.isEmpty()) {
         QByteArray home = qgetenv("HOME");
         if (home.isEmpty())
-            home = QByteArray(qgetenv("USERPROFILE"));
-        base = home + "/.cache";
+            home = qgetenv("USERPROFILE");
+        const QString homeStr =
+            home.isEmpty() ? QDir::homePath() : QString::fromLocal8Bit(home);
+        if (homeStr.isEmpty()) {
+            base = QDir::tempPath().toLocal8Bit();
+        } else {
+            base = (homeStr + QStringLiteral("/.cache")).toLocal8Bit();
+        }
     }
-    return QString::fromLocal8Bit(base) + QStringLiteral("/loongpen/classisland.sock");
+    return socketPathUnder(QString::fromLocal8Bit(base));
 }
 
 bool CollabReceiver::start()
@@ -70,8 +88,17 @@ bool CollabReceiver::start()
         return false;
     }
 
-    // 清理同用户失效 socket：若已有存活实例在监听，则不抢占、不删除
-    if (QFile::exists(path)) {
+    // 清理同用户失效 socket：仅允许清理“确实为 Unix 套接字”的陈旧路径，
+    // 若路径是普通文件/目录/符号链接则拒绝删除，避免误删用户数据。
+    struct stat st {};
+    const QByteArray nativePath = QFile::encodeName(path);
+    if (::lstat(nativePath.constData(), &st) == 0) {
+        if (!S_ISSOCK(st.st_mode)) {
+            LP_DEBUG("COLLAB", "接收器启动失败：路径已存在且不是 Unix 套接字，拒绝删除：%s",
+                     path.toUtf8().constData());
+            return false;
+        }
+        // 若已有存活实例在监听，则不抢占、不删除
         QLocalSocket probe;
         probe.connectToServer(path);
         if (probe.waitForConnected(kProbeConnectMs)) {
@@ -86,6 +113,11 @@ bool CollabReceiver::start()
             return false;
         }
         LP_DEBUG("COLLAB", "已清理失效 socket：%s", path.toUtf8().constData());
+    } else if (errno != ENOENT) {
+        LP_DEBUG("COLLAB", "接收器启动失败：无法检查套接字路径 %s（%s）",
+                 path.toUtf8().constData(),
+                 QString::fromLocal8Bit(::strerror(errno)).toUtf8().constData());
+        return false;
     }
 
     m_server = new QLocalServer(this);

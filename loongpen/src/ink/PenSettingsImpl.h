@@ -44,6 +44,10 @@ public:
     void applySessionPreset(PenKind kind, qreal width, const QColor& color,
                             int eraserSize);
 
+    // 设置页「全局默认」保存后同步内存中的持久化默认笔型（不写文件、不立即改变
+    // 当前运行值）；供后续 reset()/下一次放映恢复使用，避免内存默认值与 pen.ini 漂移。
+    void syncDefaultPenKind(PenKind kind);
+
     // 删除默认笔型配置文件并回到出厂软笔（设置页「重置」调用）。
     void resetToFactory();
 

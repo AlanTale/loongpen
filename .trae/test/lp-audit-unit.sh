@@ -1451,8 +1451,8 @@ UIEOF
 
 g++ -std=c++17 -fPIC -O1 "$D/test_audit_ui.cpp" "$D/moc_Contracts.cpp" \
     -I"$SRC/src" -I"$QTINC" -I"$QTINC/QtCore" -I"$QTINC/QtGui" -I"$QTINC/QtWidgets" \
-    "$D/b/src/ui/liblpui.a" "$D/b/src/ink/liblpink.a" \
-    -lQt6Widgets -lQt6Gui -lQt6Core -lpthread \
+    "$D/b/src/ui/liblpui.a" "$D/b/src/ink/liblpink.a" "$D/b/src/collab/liblpcollab.a" \
+    -lQt6Widgets -lQt6Gui -lQt6Network -lQt6Core -lpthread \
     -o "$D/test_audit_ui" 2>&1 | head -20
 [ -x "$D/test_audit_ui" ] || { echo "UI 专项测试编译失败"; exit 1; }
 

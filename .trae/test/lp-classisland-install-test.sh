@@ -10,11 +10,12 @@
 #   4  保留 .disabled + 内容变化 → Updated；强制重装 → Reinstalled，清理旧文件
 #   5  目标 manifest id 不符 → Failed，拒绝覆盖原内容
 #   6  手选路径 classisland.ini install/dataDir 写入/读回/探测优先级/清除回退
-#   7  卸载 → Uninstalled，插件目录与指纹删除，course-profiles.json 及其它插件保留；
-#      再次卸载 → NotInstalled
+#   7  卸载 → Uninstalled，插件目录与指纹删除，<数据目录>/Config/Plugins/<id>/course-profiles.json
+#      及其它插件保留；再次卸载 → NotInstalled
 #   8  root（生产入口）→ SkippedRoot，不创建插件目录
 #   9  未检测到 ClassIsland（含非 root 生产入口）→ NoClassIsland，不创建无关目录
-#   10 运行中 ClassIsland 进程（文件夹版）→ 自动探测命中 <包根>/data
+#   10 运行中 ClassIsland 进程（文件夹版）→ 自动探测命中 <包根>/data（含 bin 布局与
+#      ClassIsland_PackageRoot 环境变量）
 #   11 只读探测 inspect：NotInstalled/AlreadyInstalled/Outdated，不创建目录、不写指纹
 #
 # 用法：wsl -d Ubuntu -u root -- bash /mnt/d/.wuzhou_app/AI/PPT/.trae/test/lp-classisland-install-test.sh
@@ -368,7 +369,7 @@ T5="$DR5/Plugins/loongpen.coursecollab"
 mkdir -p "$DR5"
 OUT=$(run_iso "$H5" -- ensure-auto "$D/src")
 expect_state "7 准备环境首次安装" "$OUT" 2 Installed
-PROF5="$DR5/PluginConfigs/loongpen.coursecollab/course-profiles.json"
+PROF5="$DR5/Config/Plugins/loongpen.coursecollab/course-profiles.json"
 mkdir -p "$(dirname "$PROF5")"
 printf '{"schemaVersion":1,"global":{"enabled":true}}\n' > "$PROF5"
 mkdir -p "$DR5/Plugins/other.plugin"
@@ -456,6 +457,37 @@ kill "$CI_PID" 2>/dev/null
 wait "$CI_PID" 2>/dev/null
 CI_PID=""
 
+# 10b) bin 布局：<包根>/bin/ClassIsland + <包根>/data（本体 packagingRoot = exeDir/..）
+CIBIN="$D/ciroot-bin"
+mkdir -p "$CIBIN/bin" "$CIBIN/data"
+cp /bin/sleep "$CIBIN/bin/ClassIsland"
+chmod 755 "$CIBIN/bin/ClassIsland"
+"$CIBIN/bin/ClassIsland" 300 &
+CI_PID=$!
+sleep 0.5
+[ "$(run_iso "$H10" -- detect)" = "DETECT $CIBIN/data" ] \
+    && ok "10 bin 布局进程推算自动探测命中 <包根>/data" \
+    || bad "10 bin 布局未命中 <包根>/data（实际：$(run_iso "$H10" -- detect)）"
+kill "$CI_PID" 2>/dev/null
+wait "$CI_PID" 2>/dev/null
+CI_PID=""
+
+# 10c) 进程环境变量 ClassIsland_PackageRoot 指定包根（exe 所在位置推算不出该 data 目录）
+CIPKG="$D/ciroot-pkg"
+CIPKG_BIN="$D/ciroot-pkg-bin"
+mkdir -p "$CIPKG/data" "$CIPKG_BIN/bin"
+cp /bin/sleep "$CIPKG_BIN/bin/ClassIsland"
+chmod 755 "$CIPKG_BIN/bin/ClassIsland"
+env -i PATH="$PATH" "ClassIsland_PackageRoot=$CIPKG" "$CIPKG_BIN/bin/ClassIsland" 300 &
+CI_PID=$!
+sleep 0.5
+[ "$(run_iso "$H10" -- detect)" = "DETECT $CIPKG/data" ] \
+    && ok "10 ClassIsland_PackageRoot 优先命中 <包根>/data" \
+    || bad "10 ClassIsland_PackageRoot 未生效（实际：$(run_iso "$H10" -- detect)）"
+kill "$CI_PID" 2>/dev/null
+wait "$CI_PID" 2>/dev/null
+CI_PID=""
+
 echo ""
 echo "=== 11. 只读探测 inspectClassIslandPluginStatus（启动不自动安装） ==="
 H11="$D/h11"
@@ -485,6 +517,55 @@ OUT=$(run_iso "$H11" "CLASSISLAND_DATA_DIR=$CID" -- inspect-auto "$D/src")
 expect_state "11 自动探测命中数据目录仍返回 Outdated（只读不写盘）" "$OUT" 11 Outdated
 [ ! -f "$CID/Plugins/loongpen.coursecollab/$ENTRY_DLL" ] \
     && ok "11 自动探测不安装、不写回缺失文件" || bad "11 自动探测改写了插件目录"
+
+echo ""
+echo "=== 12. 加固回归：BOM 清单 / 卸载安全校验 / dotnet 启动识别 ==="
+H12="$D/h12"
+SRCBOM="$D/srcbom"
+cp -a "$D/src" "$SRCBOM"
+printf '\357\273\277' | cat - "$SRCBOM/manifest.yml" > "$SRCBOM/manifest.yml.bom"
+mv "$SRCBOM/manifest.yml.bom" "$SRCBOM/manifest.yml"
+DR12="$H12/.config/ClassIsland/Data"
+mkdir -p "$DR12"
+OUT=$(run_iso "$H12" -- ensure-auto "$SRCBOM")
+expect_state "12 带 UTF-8 BOM 的 manifest 可正常识别安装" "$OUT" 2 Installed
+
+H12B="$D/h12b"
+DR12B="$H12B/.config/ClassIsland/Data"
+T12B="$DR12B/Plugins/loongpen.coursecollab"
+mkdir -p "$T12B"
+printf 'id: other.plugin\nname: 其它插件\n' > "$T12B/manifest.yml"
+OUT=$(run_iso "$H12B" -- uninstall "$DR12B")
+expect_state "12 卸载遇到其它插件清单时拒绝删除" "$OUT" 7 Failed
+[ -f "$T12B/manifest.yml" ] && grep -q '^id: other.plugin$' "$T12B/manifest.yml" \
+    && ok "12 其它插件目录内容未被误删" || bad "12 其它插件目录被误删或改写"
+
+H12C="$D/h12c"
+DR12C="$H12C/.config/ClassIsland/Data"
+REAL12="$D/real-other-plugin"
+mkdir -p "$DR12C/Plugins" "$REAL12"
+printf 'id: other.plugin\n' > "$REAL12/manifest.yml"
+ln -s "$REAL12" "$DR12C/Plugins/loongpen.coursecollab"
+OUT=$(run_iso "$H12C" -- uninstall "$DR12C")
+expect_state "12 目标为符号链接时拒绝卸载" "$OUT" 7 Failed
+[ -f "$REAL12/manifest.yml" ] && ok "12 符号链接目标目录未被误删" || bad "12 符号链接目标目录被误删"
+[ -L "$DR12C/Plugins/loongpen.coursecollab" ] && ok "12 符号链接本身未被删除" || bad "12 符号链接本身被删除"
+
+CIDOT="$D/ciroot-dotnet"
+mkdir -p "$CIDOT/data" "$CIDOT/bin"
+: > "$CIDOT/bin/ClassIsland.dll"
+python3 -c 'import sys,time; time.sleep(300)' "$CIDOT/bin/ClassIsland.dll" &
+DOT_PID=$!
+sleep 0.5
+if kill -0 "$DOT_PID" 2>/dev/null; then
+    [ "$(run_iso "$H10" -- detect)" = "DETECT $CIDOT/data" ] \
+        && ok "12 dotnet ClassIsland.dll 进程推算 <包根>/data" \
+        || bad "12 dotnet 启动方式未命中 <包根>/data（实际：$(run_iso "$H10" -- detect)）"
+else
+    bad "12 模拟 dotnet 进程未存活"
+fi
+kill "$DOT_PID" 2>/dev/null
+wait "$DOT_PID" 2>/dev/null
 
 echo ""
 echo "RESULT: PASS=$PASS FAIL=$FAIL"

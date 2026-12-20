@@ -23,7 +23,6 @@ public sealed class CollabPublisher : IDisposable
 
     private const int ConnectTimeoutMs = 1000;
     private const int SendTimeoutMs = 1000;
-    private const int MaxCourseNameLength = 80;
 
     private readonly CourseProfileStore _store;
     private readonly ICourseStateService _stateService;
@@ -255,9 +254,17 @@ public sealed class CollabPublisher : IDisposable
             firstRound = false;
 
             // 合并已经排队的重复信号（本轮就会发送最新快照）
-            while (_wakeSignal.Wait(0))
+            try
             {
-                // 丢弃多余唤醒
+                while (_wakeSignal.Wait(0))
+                {
+                    // 丢弃多余唤醒
+                }
+            }
+            catch (ObjectDisposedException)
+            {
+                // 已被释放（Stop/Dispose 竞态），直接退出后台循环
+                break;
             }
 
             if (ct.IsCancellationRequested) break;
@@ -302,7 +309,10 @@ public sealed class CollabPublisher : IDisposable
         var resolved = CoursePresetResolver.Resolve(snapshot, config);
         var enabled = config != null && config.Enabled;
 
-        var payloadKey = CollabMessage.ComputePayloadKey(resolved);
+        // 按协议上限（courseKey ≤ 256、courseName ≤ 128）钳制后再计算指纹与序列化，
+        // 避免 loongpen 侧因超长整条丢弃、而插件本地却显示“已发送”。
+        var wirePreset = CollabMessage.ClampPreset(resolved);
+        var payloadKey = CollabMessage.ComputePayloadKey(wirePreset);
         long revision;
         lock (_revisionLock)
         {
@@ -314,39 +324,22 @@ public sealed class CollabPublisher : IDisposable
             revision = _revision;
         }
 
-        var bytes = CollabMessage.SerializeToBytes(resolved, revision);
-        var effectivePreset = resolved;
+        var bytes = CollabMessage.SerializeToBytes(wirePreset, revision);
         if (bytes.Length > CollabSocketPath.MaxMessageBytes)
         {
-            // 超出大小上限：先把课程名截断到 80 字符再检查
-            if (!string.IsNullOrEmpty(resolved.CourseName) && resolved.CourseName.Length > MaxCourseNameLength)
-            {
-                effectivePreset = new ResolvedPreset
-                {
-                    Kind = resolved.Kind,
-                    WireState = resolved.WireState,
-                    CourseKey = resolved.CourseKey,
-                    CourseName = resolved.CourseName.Substring(0, MaxCourseNameLength),
-                    NextProfile = resolved.NextProfile
-                };
-                bytes = CollabMessage.SerializeToBytes(effectivePreset, revision);
-            }
-            if (bytes.Length > CollabSocketPath.MaxMessageBytes)
-            {
-                PluginLog.Warn($"待下发消息大小 {bytes.Length} 字节超过上限 {CollabSocketPath.MaxMessageBytes}，放弃本次发送");
-                PublishStatus(false, "消息过大，已放弃发送", false, null, revision, effectivePreset, enabled);
-                return false;
-            }
+            PluginLog.Warn($"待下发消息大小 {bytes.Length} 字节超过上限 {CollabSocketPath.MaxMessageBytes}，放弃本次发送");
+            PublishStatus(false, "消息过大，已放弃发送", false, null, revision, wirePreset, enabled);
+            return false;
         }
 
         var outcome = await SendBytesAsync(bytes, ct).ConfigureAwait(false);
         if (outcome.Success)
         {
-            PublishStatus(true, "已发送", true, DateTimeOffset.UtcNow, revision, effectivePreset, enabled);
+            PublishStatus(true, "已发送", true, DateTimeOffset.UtcNow, revision, wirePreset, enabled);
             return true;
         }
 
-        PublishStatus(false, outcome.ResultText, false, null, revision, effectivePreset, enabled);
+        PublishStatus(false, outcome.ResultText, false, null, revision, wirePreset, enabled);
         return false;
     }
 

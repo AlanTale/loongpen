@@ -413,6 +413,9 @@ void DefaultPresetPage::commit()
         return;
     m_preset.normalize();
     m_preset.save();
+    // 同步内存默认笔型，避免写盘值与 PenSettingsImpl::m_defaultKind 漂移
+    // （否则后续退出/进入放映的 reset() 会恢复旧笔型并与 pen.ini 不一致）。
+    PenSettingsImpl::instance()->syncDefaultPenKind(m_preset.penKind);
     updateControls();
 }
 

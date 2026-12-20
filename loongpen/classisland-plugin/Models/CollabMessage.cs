@@ -16,6 +16,12 @@ public sealed class CollabMessage
     /// <summary>当前协议版本</summary>
     public const int CurrentVersion = 1;
 
+    /// <summary>协议允许的课程键长度上限（UTF-16 码元数，与 loongpen 侧一致）</summary>
+    public const int MaxCourseKeyLength = 256;
+
+    /// <summary>协议允许的课程名称长度上限（UTF-16 码元数，与 loongpen 侧一致）</summary>
+    public const int MaxCourseNameLength = 128;
+
     /// <summary>协议版本（JSON 字段名 v）</summary>
     public int V { get; init; } = CurrentVersion;
 
@@ -47,7 +53,7 @@ public sealed class CollabMessage
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
-    /// <summary>按解析结果与版本号构造消息</summary>
+    /// <summary>按解析结果与版本号构造消息（课程键 / 课程名按协议上限钳制后再输出）</summary>
     public static CollabMessage Create(ResolvedPreset preset, long revision, DateTimeOffset? sentAt = null)
     {
         ArgumentNullException.ThrowIfNull(preset);
@@ -57,12 +63,42 @@ public sealed class CollabMessage
             V = CurrentVersion,
             Revision = revision,
             State = string.IsNullOrEmpty(preset.WireState) ? CourseStateWire.Disabled : preset.WireState,
-            CourseKey = preset.CourseKey ?? "",
-            CourseName = preset.CourseName ?? "",
+            CourseKey = ClampCourseKey(preset.CourseKey),
+            CourseName = ClampCourseName(preset.CourseName),
             NextProfile = preset.NextProfile,
             SentAt = timestamp.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture)
         };
     }
+
+    /// <summary>
+    /// 按协议上限钳制课程键与课程名（loongpen 侧超长会整条丢弃，因此必须在发送前截断）。
+    /// 截断不会拆开 UTF-16 代理对。
+    /// </summary>
+    public static ResolvedPreset ClampPreset(ResolvedPreset preset)
+    {
+        ArgumentNullException.ThrowIfNull(preset);
+        var key = ClampCourseKey(preset.CourseKey);
+        var name = ClampCourseName(preset.CourseName);
+        if (string.Equals(key, preset.CourseKey ?? "", StringComparison.Ordinal)
+            && string.Equals(name, preset.CourseName ?? "", StringComparison.Ordinal))
+        {
+            return preset;
+        }
+        return new ResolvedPreset
+        {
+            Kind = preset.Kind,
+            WireState = preset.WireState,
+            CourseKey = key,
+            CourseName = name,
+            NextProfile = preset.NextProfile
+        };
+    }
+
+    /// <summary>课程键按协议上限（256 码元）截断，不拆分代理对</summary>
+    public static string ClampCourseKey(string? courseKey) => TruncateUtf16(courseKey ?? "", MaxCourseKeyLength);
+
+    /// <summary>课程名按协议上限（128 码元）截断，不拆分代理对</summary>
+    public static string ClampCourseName(string? courseName) => TruncateUtf16(courseName ?? "", MaxCourseNameLength);
 
     /// <summary>序列化为单行紧凑 JSON（不含结尾换行）</summary>
     public static string Serialize(CollabMessage message)
@@ -106,10 +142,19 @@ public sealed class CollabMessage
         var payload = new
         {
             state = string.IsNullOrEmpty(preset.WireState) ? CourseStateWire.Disabled : preset.WireState,
-            courseKey = preset.CourseKey ?? "",
-            courseName = preset.CourseName ?? "",
+            courseKey = ClampCourseKey(preset.CourseKey),
+            courseName = ClampCourseName(preset.CourseName),
             nextProfile = preset.NextProfile
         };
         return JsonSerializer.Serialize(payload, JsonOptions);
+    }
+
+    private static string TruncateUtf16(string value, int maxLength)
+    {
+        if (string.IsNullOrEmpty(value) || value.Length <= maxLength) return value;
+        var length = maxLength;
+        // 避免把代理对的高位拆到消息末尾（产生孤立代理项，loongpen 侧会当作文本异常）
+        if (length > 0 && char.IsHighSurrogate(value[length - 1])) length--;
+        return value.Substring(0, length);
     }
 }

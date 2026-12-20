@@ -24,9 +24,12 @@ public sealed class CurrentSubjectFromLessonsProvider : ICurrentSubjectProvider,
 
     private readonly ILessonsService _lessons;
     private readonly IProfileService? _profile;
+    private readonly INotifyPropertyChanged? _profileNotifier;
+    private readonly ProfileSubjectWatcher _subjectWatcher = new();
+    private Profile? _watchedProfile;
     private bool _disposed;
 
-    public CurrentSubjectFromLessonsProvider(ILessonsService lessonsService, IProfileService profileService)
+    public CurrentSubjectFromLessonsProvider(ILessonsService lessonsService, IProfileService? profileService)
     {
         _lessons = lessonsService ?? throw new ArgumentNullException(nameof(lessonsService));
         _profile = profileService;
@@ -36,6 +39,16 @@ public sealed class CurrentSubjectFromLessonsProvider : ICurrentSubjectProvider,
         _lessons.OnAfterSchool += OnLessonsEvent;
         _lessons.CurrentTimeStateChanged += OnLessonsEvent;
         _lessons.PropertyChanged += OnLessonsPropertyChanged;
+
+        // 档案可能在插件启动后才异步加载/切换：订阅服务与当前档案的属性变化，
+        // 让设置页与课程状态服务及时感知科目字典变化。
+        _profileNotifier = profileService as INotifyPropertyChanged;
+        if (_profileNotifier != null)
+        {
+            _profileNotifier.PropertyChanged += OnProfileServicePropertyChanged;
+        }
+        _subjectWatcher.Changed += OnSubjectWatcherChanged;
+        AttachProfile(_profile?.Profile);
     }
 
     /// <inheritdoc />
@@ -84,15 +97,80 @@ public sealed class CurrentSubjectFromLessonsProvider : ICurrentSubjectProvider,
     private void OnLessonsEvent(object? sender, EventArgs e)
     {
         if (_disposed) return;
-        Changed?.Invoke(this, EventArgs.Empty);
+        RaiseChanged();
     }
 
     private void OnLessonsPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (_disposed) return;
-        if (string.IsNullOrEmpty(e.PropertyName)) return;
-        if (!WatchedProperties.Contains(e.PropertyName)) return;
-        Changed?.Invoke(this, EventArgs.Empty);
+        // PropertyName 为空表示“所有属性均已变化”，必须视为有效变化
+        if (!string.IsNullOrEmpty(e.PropertyName) && !WatchedProperties.Contains(e.PropertyName)) return;
+        RaiseChanged();
+    }
+
+    private void OnProfileServicePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_disposed) return;
+        if (!string.IsNullOrEmpty(e.PropertyName) && !string.Equals(e.PropertyName, "Profile", StringComparison.Ordinal))
+        {
+            return;
+        }
+        AttachProfile(_profile?.Profile);
+        RaiseChanged();
+    }
+
+    private void OnProfilePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_disposed) return;
+        // 空名称为全量变化；Subjects 变化意味着课程键解析结果可能改变
+        if (!string.IsNullOrEmpty(e.PropertyName) && !string.Equals(e.PropertyName, "Subjects", StringComparison.Ordinal))
+        {
+            return;
+        }
+        // Subjects 字典本身可能被替换：重新对齐字典/科目事件订阅
+        _subjectWatcher.AttachProfile(_watchedProfile);
+        RaiseChanged();
+    }
+
+    private void OnSubjectWatcherChanged(object? sender, EventArgs e)
+    {
+        if (_disposed) return;
+        RaiseChanged();
+    }
+
+    private void RaiseChanged()
+    {
+        var handlers = Changed;
+        if (handlers == null) return;
+        foreach (EventHandler handler in handlers.GetInvocationList())
+        {
+            try
+            {
+                handler(this, EventArgs.Empty);
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Error("课程来源变化事件处理失败", ex);
+            }
+        }
+    }
+
+    private void AttachProfile(Profile? profile)
+    {
+        if (!ReferenceEquals(_watchedProfile, profile))
+        {
+            if (_watchedProfile != null)
+            {
+                _watchedProfile.PropertyChanged -= OnProfilePropertyChanged;
+            }
+            _watchedProfile = profile;
+            if (_watchedProfile != null)
+            {
+                _watchedProfile.PropertyChanged += OnProfilePropertyChanged;
+            }
+        }
+        // 不论档案引用是否变化都重新对齐科目集合/科目属性订阅（幂等）
+        _subjectWatcher.AttachProfile(_watchedProfile);
     }
 
     /// <summary>退订全部来源事件</summary>
@@ -106,5 +184,12 @@ public sealed class CurrentSubjectFromLessonsProvider : ICurrentSubjectProvider,
         _lessons.OnAfterSchool -= OnLessonsEvent;
         _lessons.CurrentTimeStateChanged -= OnLessonsEvent;
         _lessons.PropertyChanged -= OnLessonsPropertyChanged;
+        if (_profileNotifier != null)
+        {
+            _profileNotifier.PropertyChanged -= OnProfileServicePropertyChanged;
+        }
+        _subjectWatcher.Changed -= OnSubjectWatcherChanged;
+        _subjectWatcher.Dispose();
+        AttachProfile(null);
     }
 }

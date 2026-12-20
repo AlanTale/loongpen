@@ -43,11 +43,15 @@ public static class CollabSocketPath
             var home = homeDir;
             if (string.IsNullOrEmpty(home))
             {
-                home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                home = getEnv("HOME");
             }
             if (string.IsNullOrEmpty(home))
             {
-                home = getEnv("HOME");
+                home = getEnv("USERPROFILE");
+            }
+            if (string.IsNullOrEmpty(home))
+            {
+                home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             }
             cacheHome = string.IsNullOrEmpty(home) ? Path.GetTempPath() : Path.Combine(home!, ".cache");
         }

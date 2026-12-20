@@ -18,6 +18,7 @@
 
 #include <cerrno>
 #include <cstring>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace lp {
@@ -45,7 +46,10 @@ ManifestInfo parseManifest(const QString& manifestPath)
     if (!f.open(QIODevice::ReadOnly))
         return info;
     info.present = true;
-    const QStringList lines = QString::fromUtf8(f.readAll()).split(QLatin1Char('\n'));
+    QByteArray raw = f.readAll();
+    if (raw.startsWith("\xEF\xBB\xBF"))
+        raw.remove(0, 3);   // 兼容带 UTF-8 BOM 的 manifest.yml
+    const QStringList lines = QString::fromUtf8(raw).split(QLatin1Char('\n'));
     for (QString line : lines) {
         line.remove(QLatin1Char('\r'));
         if (line.trimmed().isEmpty())
@@ -119,6 +123,59 @@ struct PluginSource {
     QString entrancePath;
     bool hasIcon = false;
 };
+
+// 读取 /proc/<pid>/cmdline（NUL 分隔的参数列表）
+QStringList processCmdline(const QString& pid)
+{
+    QFile f(QStringLiteral("/proc/%1/cmdline").arg(pid));
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    QStringList args;
+    const QList<QByteArray> raw = f.readAll().split('\0');
+    for (const QByteArray& item : raw) {
+        if (!item.isEmpty())
+            args.append(QString::fromLocal8Bit(item));
+    }
+    return args;
+}
+
+// 读取 /proc/<pid>/cwd 指向路径
+QString processCwdPath(const QString& pid)
+{
+    const QByteArray link = QFile::encodeName(QStringLiteral("/proc/%1/cwd").arg(pid));
+    char buf[4096];
+    const ssize_t n = ::readlink(link.constData(), buf, sizeof(buf) - 1);
+    if (n <= 0)
+        return QString();
+    buf[n] = '\0';
+    return QString::fromLocal8Bit(buf);
+}
+
+// 从进程命令行参数中提取 ClassIsland 启动器路径（支持 dotnet /path/ClassIsland.dll 方式），
+// 无匹配参数时返回空。相对路径按进程 cwd 解析。
+QString processClassIslandLauncherFromCmdline(const QString& pid)
+{
+    const QStringList args = processCmdline(pid);
+    for (const QString& arg : args) {
+        QString path = arg;
+        if (path.isEmpty())
+            continue;
+        // 只认 basename 为 ClassIsland 或 ClassIsland.dll 的参数（兼容 dotnet 启动方式）
+        const QString base = QFileInfo(path).fileName();
+        const bool match =
+            base.compare(QStringLiteral("ClassIsland"), Qt::CaseInsensitive) == 0
+            || base.compare(QStringLiteral("ClassIsland.dll"), Qt::CaseInsensitive) == 0;
+        if (!match)
+            continue;
+        if (!path.startsWith(QLatin1Char('/'))) {
+            const QString cwd = processCwdPath(pid);
+            if (!cwd.isEmpty())
+                path = QDir(cwd).filePath(path);
+        }
+        return QDir::cleanPath(path);
+    }
+    return QString();
+}
 
 // 校验源目录：manifest.yml 存在且可读、id 匹配、入口 DLL 存在。
 // icon.png 缺失仅警告（不阻断安装）。
@@ -355,14 +412,18 @@ bool isClassIslandRunning()
             if (isClassIslandProcessName(base))
                 return true;
         }
+        // 兼容 `dotnet /path/ClassIsland.dll` 等由解释器启动的部署方式
+        if (!processClassIslandLauncherFromCmdline(pid).isEmpty())
+            return true;
     }
     return false;
 }
 
 // 运行中的 ClassIsland 进程（文件夹版）推算 <包根>/data：
-//   1) exe 位于 <包根>/bin/... 或 <包根>/app/... 时取 <包根>/data；
-//   2) exe 位于 <包根>/ClassIsland 时取 <包根>/data；
-//   3) environ 中的 ClassIsland_PackageRoot 指向 <包根> 时取 <包根>/data。
+//   1) 进程环境变量 ClassIsland_PackageRoot 直接指定 <包根>（与 ClassIsland 本体判定优先级一致）；
+//   2) exe 位于 <包根>/bin/... 或 <包根>/app/... 时，本体 packagingRoot = exeDir/..，
+//      取 <包根>/data（即 exeDir/../data）；
+//   3) exe 直接位于 <包根>/ClassIsland 时兼容取 <包根>/data（exeDir/data）。
 // 要求目录实际存在才返回。
 QString packageRootDataDir()
 {
@@ -379,31 +440,44 @@ QString packageRootDataDir()
         // 去掉 AppArmor/挂载命名空间附加的 " (deleted)" 后缀
         if (exe.endsWith(QStringLiteral(" (deleted)")))
             exe.chop(10);
-        QString pkgRoot;
-        if (!exe.isEmpty()) {
-            const QString base = QFileInfo(exe).fileName();
-            const QDir exeDir = QFileInfo(exe).absoluteDir();
-            if (isClassIslandProcessName(base)) {
-                pkgRoot = exeDir.absolutePath();
-            } else if (base.compare(QStringLiteral("ClassIsland.dll"),
-                                    Qt::CaseInsensitive) == 0
-                       && exeDir.dirName().compare(QStringLiteral("bin"),
-                                                   Qt::CaseInsensitive) == 0) {
-                QDir parent = exeDir;
-                parent.cdUp();
-                pkgRoot = parent.absolutePath();
+        const QString exeBase = QFileInfo(exe).fileName();
+        bool looksLikeClassIsland =
+            !exe.isEmpty()
+            && (isClassIslandProcessName(exeBase)
+                || exeBase.compare(QStringLiteral("ClassIsland.dll"),
+                                   Qt::CaseInsensitive) == 0);
+        if (!looksLikeClassIsland) {
+            // dotnet /path/ClassIsland.dll：以实际 ClassIsland 程序集路径推算包根
+            const QString launcher = processClassIslandLauncherFromCmdline(pid);
+            if (!launcher.isEmpty()) {
+                exe = launcher;
+                looksLikeClassIsland = true;
             }
         }
-        if (pkgRoot.isEmpty()) {
-            const QString envRoot = processEnvValue(pid, "ClassIsland_PackageRoot");
-            if (!envRoot.isEmpty())
-                pkgRoot = QDir::cleanPath(envRoot);
-        }
-        if (pkgRoot.isEmpty())
+        const QString envRoot = processEnvValue(pid, "ClassIsland_PackageRoot");
+        if (!looksLikeClassIsland && envRoot.isEmpty())
             continue;
-        const QString dataDir = QDir(pkgRoot).filePath(QStringLiteral("data"));
-        if (QFileInfo(dataDir).isDir())
-            return dataDir;
+
+        QStringList candidates;
+        auto addCandidate = [&candidates](const QString& root) {
+            if (root.isEmpty())
+                return;
+            const QString dataDir =
+                QDir::cleanPath(QDir(root).filePath(QStringLiteral("data")));
+            if (!candidates.contains(dataDir))
+                candidates.append(dataDir);
+        };
+        if (!envRoot.isEmpty())
+            addCandidate(envRoot);
+        if (!exe.isEmpty()) {
+            const QDir exeDir = QFileInfo(exe).absoluteDir();
+            addCandidate(QDir::cleanPath(exeDir.absolutePath() + QStringLiteral("/..")));
+            addCandidate(exeDir.absolutePath());
+        }
+        for (const QString& dataDir : candidates) {
+            if (QFileInfo(dataDir).isDir())
+                return dataDir;
+        }
     }
     return QString();
 }
@@ -433,6 +507,8 @@ QString detectDataDirImpl()
 
     // 4) 安装包/AppImage/deb 版常见用户数据目录 $XDG_CONFIG_HOME/ClassIsland/Data
     QString configHome = qEnvironmentVariable("XDG_CONFIG_HOME");
+    if (configHome.isEmpty())
+        configHome = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
     if (configHome.isEmpty()) {
         QString home = QDir::homePath();
         if (home.isEmpty())
@@ -562,13 +638,25 @@ void cleanupExtraneousFiles(const QString& destDir, const QStringList& sourceNam
     }
 }
 
+// 路径本身是否为符号链接（含指向不存在目标的悬空链接）
+bool isSymlinkPath(const QString& path)
+{
+    struct stat st {};
+    return ::lstat(QFile::encodeName(path).constData(), &st) == 0 && S_ISLNK(st.st_mode);
+}
+
 // 目标目录安全校验：
+//   - 目标路径是符号链接 → 拒绝（避免穿透链接改写其它目录）；
 //   - 已有 manifest.yml 且 id 不是 loongpen.coursecollab → 拒绝覆盖；
 //   - 无 manifest.yml 且目录非空（非本插件结构）→ 拒绝覆盖；
 //   - 目录不存在 / 空目录 / 本插件目录 → 允许。
 bool validateTargetDir(const QString& destDir, QString* error)
 {
     const QFileInfo fi(destDir);
+    if (isSymlinkPath(destDir)) {
+        *error = QStringLiteral("目标路径是符号链接，拒绝覆盖：%1").arg(destDir);
+        return false;
+    }
     if (!fi.exists())
         return true;
     if (!fi.isDir()) {
@@ -860,22 +948,56 @@ CollabPluginInstallResult uninstallImpl(const QString& dataRoot)
     const QString stateFile = statePath();
 
     const bool dirExists = QFileInfo::exists(destDir);
+    const bool linkPresent = isSymlinkPath(destDir);
     const bool hasState = !stateFile.isEmpty() && QFileInfo::exists(stateFile);
-    if (!dirExists && !hasState) {
+    const InstallState oldState = readInstallState(stateFile);
+    const bool stateBelongsHere = hasState
+        && (oldState.targetDir.isEmpty()
+            || QDir::cleanPath(oldState.targetDir) == QDir::cleanPath(destDir));
+    if (!dirExists && !linkPresent && !stateBelongsHere) {
         result.state = CollabPluginInstallResult::State::NotInstalled;
         result.message = QStringLiteral("未检测到已安装的 ClassIsland 插件");
         LP_DEBUG("COLLAB", "安装器：%s", qPrintable(result.message));
         return result;
     }
-
-    if (dirExists && !QDir(destDir).removeRecursively()) {
+    if (linkPresent) {
         result.state = CollabPluginInstallResult::State::Failed;
-        result.message = QStringLiteral("无法删除插件目录：%1").arg(destDir);
-        result.permissionIssue = blockedByReadOnlyAncestor(destDir);
+        result.message = QStringLiteral("目标路径是符号链接，拒绝卸载：%1").arg(destDir);
         LP_DEBUG("COLLAB", "安装器：%s", qPrintable(result.message));
         return result;
     }
-    if (hasState)
+
+    if (dirExists) {
+        const QFileInfo destInfo(destDir);
+        if (!destInfo.isDir()) {
+            result.state = CollabPluginInstallResult::State::Failed;
+            result.message = QStringLiteral("目标路径不是目录，无法卸载：%1").arg(destDir);
+            LP_DEBUG("COLLAB", "安装器：%s", qPrintable(result.message));
+            return result;
+        }
+        // 目标目录落入其它插件目录时拒绝删除（与安装器 validateTargetDir 的安全约定一致）
+        const QString manifestPath = QDir(destDir).filePath(QLatin1String(kManifestName));
+        if (QFileInfo::exists(manifestPath)) {
+            const ManifestInfo manifest = parseManifest(manifestPath);
+            if (!manifest.present || manifest.id != QLatin1String(kPluginId)) {
+                result.state = CollabPluginInstallResult::State::Failed;
+                result.message =
+                    QStringLiteral("目标目录属于其它插件（manifest.yml id=%1），拒绝卸载：%2")
+                        .arg(manifest.id.isEmpty() ? QStringLiteral("未知") : manifest.id,
+                             destDir);
+                LP_DEBUG("COLLAB", "安装器：%s", qPrintable(result.message));
+                return result;
+            }
+        }
+        if (!QDir(destDir).removeRecursively()) {
+            result.state = CollabPluginInstallResult::State::Failed;
+            result.message = QStringLiteral("无法删除插件目录：%1").arg(destDir);
+            result.permissionIssue = blockedByReadOnlyAncestor(destDir);
+            LP_DEBUG("COLLAB", "安装器：%s", qPrintable(result.message));
+            return result;
+        }
+    }
+    if (hasState && (stateBelongsHere || dirExists))
         QFile::remove(stateFile);
 
     result.state = CollabPluginInstallResult::State::Uninstalled;

@@ -38,6 +38,7 @@ public partial class CourseCollabSettingsPage : SettingsPageBase
     private string _selectedKey = "";
     private string _searchQuery = "";
     private string _renderedCurrentKey = "";
+    private string _renderedSubjectsSignature = "";
     private bool _updatingUi;
     private bool _subscribed;
     private bool _attached;
@@ -276,9 +277,13 @@ public partial class CourseCollabSettingsPage : SettingsPageBase
                 UpdateStatusStrip();
                 return;
             }
-            // 兜底检测当前课程是否变化（正常由 StateChanged 驱动）
+            // 兜底检测当前课程与科目列表是否变化（正常由 StateChanged / Provider.Changed 驱动；
+            // 档案在插件启动后异步加载或整体替换时也需要刷新左侧列表）
+            var subjectRows = ReadSubjects(out _);
             var currentKey = CurrentCourseKey();
-            if (!string.Equals(currentKey, _renderedCurrentKey, StringComparison.Ordinal))
+            var signature = SubjectsSignature(subjectRows);
+            if (!string.Equals(currentKey, _renderedCurrentKey, StringComparison.Ordinal)
+                || !string.Equals(signature, _renderedSubjectsSignature, StringComparison.Ordinal))
             {
                 RefreshAll(updateSlider: false);
             }
@@ -599,6 +604,17 @@ public partial class CourseCollabSettingsPage : SettingsPageBase
         return rows;
     }
 
+    private static string SubjectsSignature(List<SubjectRow> rows)
+    {
+        if (rows.Count == 0) return "";
+        var sb = new System.Text.StringBuilder();
+        foreach (var row in rows)
+        {
+            sb.Append(row.Key).Append('\u001f').Append(row.Name).Append('\u001e');
+        }
+        return sb.ToString();
+    }
+
     private string CurrentCourseKey()
     {
         try
@@ -670,6 +686,7 @@ public partial class CourseCollabSettingsPage : SettingsPageBase
         ValidateSelection(subjectRows, orphans);
 
         _renderedCurrentKey = CurrentCourseKey();
+        _renderedSubjectsSignature = SubjectsSignature(subjectRows);
 
         _updatingUi = true;
         try

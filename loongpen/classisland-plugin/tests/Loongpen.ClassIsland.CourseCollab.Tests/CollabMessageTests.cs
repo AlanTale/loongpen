@@ -141,31 +141,89 @@ public class CollabMessageTests
     }
 
     [Fact]
-    public void 消息大小限制_超长课程名应超过上限_截断到80字符后可发送()
+    public void 协议上限_超长课程名与课程键应在序列化前截断到协议上限()
     {
         Assert.Equal(16384, CollabSocketPath.MaxMessageBytes);
+        Assert.Equal(256, CollabMessage.MaxCourseKeyLength);
+        Assert.Equal(128, CollabMessage.MaxCourseNameLength);
 
         var huge = new ResolvedPreset
         {
             Kind = CourseStateKind.Class,
             WireState = "class",
-            CourseKey = "n:long",
+            CourseKey = "k" + new string('键', 1000),
             CourseName = new string('长', 8000),
             NextProfile = new CourseProfile()
         };
-        var hugeBytes = CollabMessage.SerializeToBytes(huge, 1);
-        Assert.True(hugeBytes.Length > CollabSocketPath.MaxMessageBytes);
+        var bytes = CollabMessage.SerializeToBytes(huge, 1);
+        Assert.True(bytes.Length <= CollabSocketPath.MaxMessageBytes);
 
-        var truncated = new ResolvedPreset
+        using var doc = JsonDocument.Parse(bytes);
+        var root = doc.RootElement;
+        Assert.Equal(CollabMessage.MaxCourseNameLength, root.GetProperty("courseName").GetString()!.Length);
+        Assert.Equal(CollabMessage.MaxCourseKeyLength, root.GetProperty("courseKey").GetString()!.Length);
+        Assert.StartsWith(new string('长', 128), root.GetProperty("courseName").GetString()!);
+        Assert.StartsWith("k" + new string('键', 255), root.GetProperty("courseKey").GetString()!);
+
+        // Create 同样执行钳制
+        var message = CollabMessage.Create(huge, 2);
+        Assert.Equal(128, message.CourseName.Length);
+        Assert.Equal(256, message.CourseKey.Length);
+    }
+
+    [Fact]
+    public void 截断课程名_不应拆分UTF16代理对()
+    {
+        // 126 个 ASCII + 1 个 emoji（2 码元）正好 128，不应截断
+        var exact = new string('a', 126) + "😀" + "tail";
+        var clampedExact = CollabMessage.ClampCourseName(exact);
+        Assert.Equal(128, clampedExact.Length);
+        Assert.Equal(exact.Substring(0, 128), clampedExact);
+
+        // 127 个 ASCII + emoji：高位落在第 128 码元，必须回退到 127，避免孤立代理项
+        var split = new string('a', 127) + "😀" + "tail";
+        var clampedSplit = CollabMessage.ClampCourseName(split);
+        Assert.Equal(127, clampedSplit.Length);
+        Assert.False(char.IsHighSurrogate(clampedSplit[^1]));
+        Assert.Equal(new string('a', 127), clampedSplit);
+    }
+
+    [Fact]
+    public void 负载指纹_超出协议上限的尾部差异不应改变指纹()
+    {
+        var prefix = new string('长', 128);
+        var a = new ResolvedPreset
         {
-            Kind = huge.Kind,
-            WireState = huge.WireState,
-            CourseKey = huge.CourseKey,
-            CourseName = huge.CourseName.Substring(0, 80),
-            NextProfile = huge.NextProfile
+            Kind = CourseStateKind.Class,
+            WireState = "class",
+            CourseKey = "g:long",
+            CourseName = prefix + "甲",
+            NextProfile = null
         };
-        var truncatedBytes = CollabMessage.SerializeToBytes(truncated, 1);
-        Assert.True(truncatedBytes.Length <= CollabSocketPath.MaxMessageBytes);
+        var b = new ResolvedPreset
+        {
+            Kind = CourseStateKind.Class,
+            WireState = "class",
+            CourseKey = "g:long",
+            CourseName = prefix + "乙",
+            NextProfile = null
+        };
+
+        Assert.Equal(CollabMessage.ComputePayloadKey(a), CollabMessage.ComputePayloadKey(b));
+
+        var valid = new ResolvedPreset
+        {
+            Kind = CourseStateKind.Class,
+            WireState = "class",
+            CourseKey = "g:long",
+            CourseName = prefix,
+            NextProfile = null
+        };
+        Assert.Same(valid, CollabMessage.ClampPreset(valid));
+
+        var clamped = CollabMessage.ClampPreset(a);
+        Assert.NotSame(a, clamped);
+        Assert.Equal(prefix, clamped.CourseName);
     }
 
     [Fact]

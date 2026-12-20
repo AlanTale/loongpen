@@ -243,15 +243,16 @@ public sealed class CourseProfileStore : IDisposable
         Exception? failure = null;
         var saved = false;
 
-        // 先在锁内完成归一化与序列化（后台定时器线程不直接读取 UI 正在修改的模型），
-        // 再在写锁内落盘，避免与 UI 线程修改 Config 产生数据竞争。
+        // 先在锁内深拷贝并归一化副本再序列化：后台保存定时器不得改写 UI 线程持有的
+        // 运行中模型（Normalize 会替换 QuickColors 列表等引用），仅在锁内读取并复制。
         string? json = null;
         try
         {
             lock (SyncRoot)
             {
-                Config.Normalize();
-                json = JsonSerializer.Serialize(Config, JsonOptions);
+                var snapshot = CloneConfig(Config);
+                snapshot.Normalize();
+                json = JsonSerializer.Serialize(snapshot, JsonOptions);
             }
         }
         catch (Exception ex)

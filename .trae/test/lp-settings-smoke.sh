@@ -634,8 +634,8 @@ MOCBIN=$(ls /usr/lib/qt6/libexec/moc /usr/lib/x86_64-linux-gnu/qt6/libexec/moc 2
     || { bad "moc 生成失败"; exit 1; }
 g++ -std=c++17 -fPIC -O1 "$D/test_settings.cpp" "$D/moc_Contracts.cpp" \
     -I"$D/src" -I"$QTINC" -I"$QTINC/QtCore" -I"$QTINC/QtGui" -I"$QTINC/QtWidgets" \
-    "$D/b/src/ui/liblpui.a" "$D/b/src/ink/liblpink.a" \
-    -lQt6Widgets -lQt6Gui -lQt6Core -lpthread \
+    "$D/b/src/ui/liblpui.a" "$D/b/src/ink/liblpink.a" "$D/b/src/collab/liblpcollab.a" \
+    -lQt6Widgets -lQt6Gui -lQt6Network -lQt6Core -lpthread \
     -o "$D/test_settings" 2>&1 | head -40
 if [ ! -x "$D/test_settings" ]; then
     bad "离屏测试编译失败"

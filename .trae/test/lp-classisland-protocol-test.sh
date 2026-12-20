@@ -16,7 +16,7 @@
 #      且继续书写仍为 pen（说明当前工具未被改）
 #   P4 退出后重新进入放映应用物理预设（展开/批注/软笔 6px/蓝/橡皮 128/
 #      快捷颜色开 黄/绿/黑）
-#   P5 非法消息（非 JSON/v=2/非法颜色/非法模式/缺字段/超长/非法 state）被丢弃，
+#   P5 非法消息（非 JSON/v=2/非法颜色/非法模式/缺字段/超长行/超长课程名与课程键/非法 state）被丢弃，
 #      缓存不变；退出重进仍应用物理预设
 #   P6 nextProfile=null 后重进放映不应用任何预设、保持默认、进程存活
 #   P7 课间+全局预设只更新不应用，退出重进后应用全局预设
@@ -564,8 +564,24 @@ inject_line '{"v":1,"revision":25,"state":"bogus","courseKey":"g:x","courseName"
 inject_line '{"v":1,"revision":26,"state":"class","courseKey":"g:x","courseName":"化学","nextProfile":{"collapsed":true,"mode":"pen","penKind":"hard","penWidth":9,"penColor":"green","eraserSize":32,"quickColorEnabled":"yes"}}'
 inject_line '{"v":1,"revision":27,"state":"class","courseKey":"g:x","courseName":"化学","nextProfile":{"collapsed":true,"mode":"pen","penKind":"hard","penWidth":9,"penColor":"green","eraserSize":32,"quickColors":["red","blue"]}}'
 inject_line '{"v":1,"revision":28,"state":"class","courseKey":"g:x","courseName":"化学","nextProfile":{"collapsed":true,"mode":"pen","penKind":"hard","penWidth":9,"penColor":"green","eraserSize":32,"quickColors":["red","blue","purple"]}}'
+# 协议字段超长：courseName > 128 字符、courseKey > 256 字符（各一行，必须整条丢弃）
+python3 - "$D/longfields.json" <<'PY'
+import json, sys
+profile = {"collapsed": True, "mode": "pen", "penKind": "hard", "penWidth": 9,
+           "penColor": "green", "eraserSize": 32}
+lines = [
+    {"v": 1, "revision": 29, "state": "class", "courseKey": "g:x",
+     "courseName": "长" * 200, "nextProfile": profile},
+    {"v": 1, "revision": 30, "state": "class", "courseKey": "k" * 300,
+     "courseName": "化学", "nextProfile": profile},
+]
+with open(sys.argv[1], "w", encoding="utf-8") as f:
+    for item in lines:
+        f.write(json.dumps(item, ensure_ascii=False) + "\n")
+PY
+inject_file "$D/longfields.json"
 
-NEED_DROPPED=$((DROPPED_BEFORE + 9))
+NEED_DROPPED=$((DROPPED_BEFORE + 11))
 DROP_OK=0
 for _ in $(seq 1 60); do
     if [ "$(cnt_all '丢弃非法消息')" -ge "$NEED_DROPPED" ]; then
@@ -787,6 +803,9 @@ check_pen_unchanged "P8 pen.ini 未被改写（仍 hard）" hard
 
 addon_end
 sleep 0.6
+# 退出放映时 PenSettingsImpl::reset() 只恢复内存运行时值，绝不持久化改写
+# pen.ini（否则会把全局默认笔型 hard 回写成旧的内存默认值 soft）。
+check_pen_unchanged "P8 退出放映后 pen.ini 仍为 hard 未被 reset 改写" hard
 
 echo ""
 echo "=== 8. 进程状态与日志留档 ==="

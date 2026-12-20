@@ -16,8 +16,8 @@
 //   - ClassIsland 数据目录优先级：环境变量 CLASSISLAND_DATA_DIR
 //     > 手选配置 ~/.config/loongpen/classisland.ini 的 install/dataDir
 //     > 运行中 ClassIsland 进程推算的文件夹版 <包根>/data
-//     > $XDG_CONFIG_HOME/ClassIsland/Data（默认 ~/.config/ClassIsland/Data）
-//     > 文件夹版 <ClassIsland 包根>/data。
+//       （优先取进程环境变量 ClassIsland_PackageRoot，其次 exe 所在目录及其上级）
+//     > $XDG_CONFIG_HOME/ClassIsland/Data（默认 ~/.config/ClassIsland/Data，对应 deb/AppImage 版）。
 //     都未检测到时不创建任何目录，返回 NoClassIsland。
 //   - root（geteuid()==0）运行的生产入口返回 SkippedRoot，不写 /root。
 //   - 安装指纹写入 $XDG_DATA_HOME/loongpen/classisland-plugin-install.state
@@ -27,7 +27,7 @@
 //     保留目标目录中的 .disabled（尊重用户禁用插件）；目标 manifest.yml id
 //     不符时拒绝覆盖。
 //   - 卸载仅删除插件目录与安装指纹，保留 ClassIsland 插件配置
-//     （如 course-profiles.json）及其它插件目录。
+//     （<数据目录>/Config/Plugins/<插件 id>/course-profiles.json）及其它插件目录。
 // ============================================================================
 
 #include <QString>
@@ -77,7 +77,7 @@ CollabPluginInstallResult reinstallClassIslandPlugin();
 CollabPluginInstallResult reinstallClassIslandPlugin(const QString& sourceDir,
                                                      const QString& dataRoot);
 
-// 卸载：仅删插件目录与安装指纹，保留 ClassIsland 插件配置（course-profiles.json）
+// 卸载：仅删插件目录与安装指纹，保留 ClassIsland 插件配置（<数据目录>/Config/Plugins/<id>/course-profiles.json）
 CollabPluginInstallResult uninstallClassIslandPlugin();
 CollabPluginInstallResult uninstallClassIslandPlugin(const QString& dataRoot);
 

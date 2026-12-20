@@ -11,6 +11,7 @@
 
 #include <QDir>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -540,12 +541,11 @@ void SettingsDialog::handleCollabChooseDir()
     if (!m_collab.setDataDir || !m_collabChooseDirButton)
         return;
 
-    QString startDir = QDir::homePath();
-    if (m_collabTargetLabel) {
-        const QString current = m_collabTargetLabel->text();
-        if (!current.isEmpty() && current != QStringLiteral("—"))
-            startDir = current;
-    }
+    // 起始目录优先用已探测到的 ClassIsland 数据目录（而非插件目标子目录），
+    // 未探测到时回退到用户家目录。
+    QString startDir = lp::detectClassIslandDataDir();
+    if (startDir.isEmpty() || !QFileInfo(startDir).isDir())
+        startDir = QDir::homePath();
     const QString dir = QFileDialog::getExistingDirectory(
         this, QStringLiteral("选择 ClassIsland 数据目录"), startDir,
         QFileDialog::ShowDirsOnly);
