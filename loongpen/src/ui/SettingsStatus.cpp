@@ -136,6 +136,13 @@ CollabInstallView mapCollabInstallStatus(const CollabPluginInstallResult& result
                           ? QStringLiteral("未检测到已安装的 ClassIsland 插件")
                           : result.message;
         break;
+    case State::Outdated:
+        view.badge = QStringLiteral("可更新");
+        view.level = AddonStatusView::Level::Warning;
+        view.detail = result.message.isEmpty()
+                          ? QStringLiteral("已检测到 ClassIsland 插件，但文件不是最新版本")
+                          : result.message;
+        break;
     case State::NoClassIsland:
         view.badge = QStringLiteral("未检测到 ClassIsland");
         view.level = AddonStatusView::Level::Warning;

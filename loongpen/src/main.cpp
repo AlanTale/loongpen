@@ -187,7 +187,7 @@ int main(int argc, char* argv[])
         return updater->setUpdateEnabled(!updater->updateEnabled());
     };
     updateHooks.status = [updater]() { return toUpdateView(updater->snapshot()); };
-    // 关于页「重置」：更新配置与缓存清空、默认笔型回软笔、服务开关恢复开启、
+    // 关于页「重置」：更新配置与缓存清空、默认批注预设与笔型恢复出厂、服务开关恢复开启、
     // 加载项重装为当前版本
     updateHooks.reset = [controller, updater]() {
         updater->resetState();
@@ -257,23 +257,16 @@ int main(int argc, char* argv[])
 
     controller->start();
 
-    // ClassIsland 插件自动安装：延迟低优先级执行，不阻塞启动；仅在后台记录日志，
-    // 失败不弹提示卡打断课堂，设置页「ClassIsland 协作」卡片可查看状态与手动修复。
-    QTimer::singleShot(1500, controller, [controller]() {
-        const lp::CollabPluginInstallResult res = lp::ensureClassIslandPluginInstalled();
-        controller->setStartupCollabResult(res);
-        const bool wrote = res.state == lp::CollabPluginInstallResult::State::Installed
-            || res.state == lp::CollabPluginInstallResult::State::Updated
-            || res.state == lp::CollabPluginInstallResult::State::Reinstalled
-            || res.state == lp::CollabPluginInstallResult::State::Repaired;
+    // ClassIsland 插件：启动时只做只读检测、不自动安装；需要安装/更新时由用户
+    // 在设置页「ClassIsland 协作」卡片手动点击“重新安装插件 / 自动检测”。
+    {
+        const lp::CollabPluginInstallResult probe = lp::inspectClassIslandPluginStatus();
+        controller->setStartupCollabResult(probe);
         LP_DEBUG("COLLAB",
-                 "启动插件安装：state=%d wrote=%d classIslandRunning=%d %s",
-                 static_cast<int>(res.state), wrote ? 1 : 0,
-                 res.classIslandRunning ? 1 : 0, qPrintable(res.message));
-        if (wrote && res.classIslandRunning) {
-            LP_DEBUG("COLLAB", "检测到 ClassIsland 正在运行，请重启 ClassIsland 后生效");
-        }
-    });
+                 "启动插件检测（只读，不自动安装）：state=%d classIslandRunning=%d %s",
+                 static_cast<int>(probe.state), probe.classIslandRunning ? 1 : 0,
+                 qPrintable(probe.message));
+    }
 
     // 更新检查调度：启动后 120s + 0~10min 随机抖动（避开登录高峰）。
     // 排障入口 --check-update 立即检查；LOONGPEN_UPDATE_CHECK_DELAY 可覆盖延迟（秒）。

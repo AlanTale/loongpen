@@ -118,6 +118,50 @@ QPushButton:disabled {
 }
 QPushButton:focus { border: 2px solid #1A4B8C; }
 
+/* 选项按钮（分段选择）与滑杆：全局默认/关于等设置页共用 */
+QPushButton[role="choice"] {
+    min-height: 28px;
+    padding: 0 12px;
+    border: 1px solid #E3E6EB;
+    border-radius: 6px;
+    background: #FFFFFF;
+    color: #333333;
+    font-size: 13px;
+}
+QPushButton[role="choice"]:hover {
+    background: #EAF1FA;
+    border-color: #1A4B8C;
+}
+QPushButton[role="choice"]:checked {
+    background: #EAF1FA;
+    border: 1px solid #1A4B8C;
+    color: #1A4B8C;
+    font-weight: 600;
+}
+QPushButton[role="choice"]:disabled {
+    color: #888888;
+    background: #F5F6F8;
+}
+
+QSlider { min-height: 24px; }
+QSlider::groove:horizontal {
+    height: 4px;
+    background: #E3E6EB;
+    border-radius: 2px;
+}
+QSlider::sub-page:horizontal {
+    background: #1A4B8C;
+    border-radius: 2px;
+}
+QSlider::handle:horizontal {
+    width: 16px;
+    height: 16px;
+    margin: -6px 0;
+    border-radius: 8px;
+    background: #1A4B8C;
+    border: 2px solid #FFFFFF;
+}
+
 QScrollArea {
     border: none;
     background: transparent;

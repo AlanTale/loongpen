@@ -14,10 +14,7 @@ public sealed class CourseProfilesConfig
     /// <summary>总开关「启用协作」，关闭后待用预设为空（state=disabled）</summary>
     public bool Enabled { get; set; } = true;
 
-    /// <summary>全局默认设置：对未独立配置或未启用独立配置的课程生效</summary>
-    public GlobalProfileSettings Global { get; set; } = new();
-
-    /// <summary>按课程键（CourseKey）保存的独立配置</summary>
+    /// <summary>按课程键（CourseKey）保存的独立配置（未配置课程由 loongpen 本地全局默认预设兜底）</summary>
     public Dictionary<string, CourseProfileEntry> Courses { get; set; } = new();
 
     /// <summary>
@@ -31,10 +28,6 @@ public sealed class CourseProfilesConfig
             SchemaVersion = CurrentSchemaVersion;
         }
 
-        Global ??= new GlobalProfileSettings();
-        Global.Profile ??= new CourseProfile();
-        Global.Profile.Normalize();
-
         Courses ??= new Dictionary<string, CourseProfileEntry>();
         foreach (var key in Courses.Keys.ToList())
         {
@@ -46,7 +39,7 @@ public sealed class CourseProfilesConfig
             }
             entry.SubjectName ??= "";
             entry.Profile?.Normalize();
-            // 没有参数副本却标记为启用，属于非法组合：视为继承全局默认
+            // 没有参数副本却标记为启用，属于非法组合：视为未单独配置
             if (entry.Profile == null && entry.Enabled)
             {
                 entry.Enabled = false;
@@ -58,18 +51,6 @@ public sealed class CourseProfilesConfig
 }
 
 /// <summary>
-/// 全局默认设置。
-/// </summary>
-public sealed class GlobalProfileSettings
-{
-    /// <summary>全局默认是否启用（关闭时未独立配置的课程保持 loongpen 原有默认行为）</summary>
-    public bool Enabled { get; set; } = true;
-
-    /// <summary>全局默认预设参数</summary>
-    public CourseProfile Profile { get; set; } = new();
-}
-
-/// <summary>
 /// 单门课程的独立配置条目。
 /// </summary>
 public sealed class CourseProfileEntry
@@ -77,7 +58,7 @@ public sealed class CourseProfileEntry
     /// <summary>科目名称（用于设置页展示与孤立配置识别）</summary>
     public string SubjectName { get; set; } = "";
 
-    /// <summary>是否启用独立配置（默认 false，继承全局默认）</summary>
+    /// <summary>是否启用独立配置（默认 false，使用 loongpen 全局默认预设）</summary>
     public bool Enabled { get; set; } = false;
 
     /// <summary>独立配置的预设参数；未启用时为 null</summary>

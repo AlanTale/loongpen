@@ -1,10 +1,11 @@
 #pragma once
 // ============================================================================
-// ClassIslandPluginInstaller.h —— ClassIsland 课程批注协作插件自动安装器
+// ClassIslandPluginInstaller.h —— ClassIsland 课程批注协作插件安装器
 //
-// 类比 WpsAddonInstaller：loongpen 以当前桌面用户身份（登录自启时）把随包
-// 携带的 ClassIsland 插件发布目录复制到 ClassIsland 的
-// <数据目录>/Plugins/loongpen.coursecollab/。
+// 类比 WpsAddonInstaller：loongpen 以当前桌面用户身份把随包携带的 ClassIsland
+// 插件发布目录复制到 ClassIsland 的 <数据目录>/Plugins/loongpen.coursecollab/。
+// 启动时只做只读探测（inspectClassIslandPluginStatus），不自动安装；安装/更新由
+// 用户在设置页手动触发。
 //
 // 关键约定：
 //   - 源目录优先级：LOONGPEN_CLASSISLAND_PLUGIN_SOURCE（非空）
@@ -45,7 +46,8 @@ struct CollabPluginInstallResult {
         Failed,            // 失败（原因见 message；permissionIssue 区分权限）
         Reinstalled,       // 忽略指纹强制重装完成
         Uninstalled,       // 已卸载插件目录与指纹
-        NotInstalled,      // 卸载时未发现已安装插件
+        NotInstalled,      // 卸载时未发现已安装插件 / 只读检测未安装
+        Outdated,          // 只读检测：已安装但文件与当前插件源不一致（旧版/不完整）
     };
 
     State state = State::NoSource;
@@ -58,6 +60,13 @@ struct CollabPluginInstallResult {
 
 // 生产入口：以当前桌面用户上下文解析源目录与 ClassIsland 数据目录并安装（含 root 跳过）
 CollabPluginInstallResult ensureClassIslandPluginInstalled();
+
+// 只读探测：检测 ClassIsland 插件安装状态（AlreadyInstalled / NotInstalled / Outdated 等），
+// 不创建目录、不写文件、不修改指纹；用于启动时展示状态，不自动安装。
+CollabPluginInstallResult inspectClassIslandPluginStatus();
+// 可测试入口：显式指定源目录与数据目录（不做 root 跳过）
+CollabPluginInstallResult inspectClassIslandPluginStatus(const QString& sourceDir,
+                                                         const QString& dataRoot);
 
 // 可测试入口：显式指定源目录与数据目录（不做 root 跳过；dataRoot 为空则走自动探测）
 CollabPluginInstallResult ensureClassIslandPluginInstalled(const QString& sourceDir,

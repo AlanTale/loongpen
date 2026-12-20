@@ -115,8 +115,11 @@ private:
     // UI 生命周期（仅全屏放映期间存在）
     void createUi();
     void destroyUi();
-    // 进入放映时应用 ClassIsland 协作待用预设（仅在 createUi 内、UI 构建完成
-    // 且首次显示前调用；未收到有效预设 / nextProfile=null 时不改动默认状态）
+    // 进入放映时先应用 loongpen 设置页维护的全局默认预设（仅在 createUi 内、
+    // UI 构建完成且首次显示前调用；恒为放映基线）
+    void applyLocalDefaultPreset();
+    // 再应用 ClassIsland 协作待用课程预设（仅在 createUi 内、UI 构建完成且
+    // 首次显示前调用；未收到有效预设 / nextProfile=null 时不改动本地默认基线）
     void applyPendingCollabPreset();
     void layoutUi();            // 按客户区摆放叠加层/双侧边栏/面板/箭头
     // 按共享状态里的垂直比例摆放双侧边栏（拖动后左右同步；轻量，不触碰渲染几何）

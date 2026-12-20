@@ -22,11 +22,6 @@ public class CoursePresetResolverTests
         return new CourseProfilesConfig
         {
             Enabled = true,
-            Global = new GlobalProfileSettings
-            {
-                Enabled = true,
-                Profile = new CourseProfile { Collapsed = false, Mode = "pen", PenKind = "soft", PenWidth = 5, PenColor = "red", EraserSize = 64 }
-            },
             Courses = new Dictionary<string, CourseProfileEntry>
             {
                 ["g:math"] = new CourseProfileEntry
@@ -86,38 +81,9 @@ public class CoursePresetResolverTests
     }
 
     [Fact]
-    public void 上课但课程未启用独立配置_全局开启时应使用全局默认()
+    public void 上课但课程未启用独立配置_应无预设交由loongpen默认兜底()
     {
         var config = Config();
-
-        var resolved = CoursePresetResolver.Resolve(Snapshot(CourseStateKind.Class, "g:english", "英语"), config);
-
-        Assert.Equal(CourseStateKind.Class, resolved.Kind);
-        Assert.Equal("英语", resolved.CourseName);
-        Assert.NotNull(resolved.NextProfile);
-        Assert.Equal(config.Global.Profile, resolved.NextProfile);
-        Assert.NotSame(config.Global.Profile, resolved.NextProfile);
-    }
-
-    [Fact]
-    public void 上课但未配置该课程_全局开启时应使用全局默认()
-    {
-        var config = Config();
-
-        var resolved = CoursePresetResolver.Resolve(Snapshot(CourseStateKind.Class, "n:化学", "化学"), config);
-
-        Assert.Equal(CourseStateKind.Class, resolved.Kind);
-        Assert.Equal("n:化学", resolved.CourseKey);
-        Assert.Equal("化学", resolved.CourseName);
-        Assert.NotNull(resolved.NextProfile);
-        Assert.Equal(config.Global.Profile, resolved.NextProfile);
-    }
-
-    [Fact]
-    public void 上课且独立配置未启用_全局关闭时应无预设()
-    {
-        var config = Config();
-        config.Global.Enabled = false;
 
         var resolved = CoursePresetResolver.Resolve(Snapshot(CourseStateKind.Class, "g:english", "英语"), config);
 
@@ -128,10 +94,23 @@ public class CoursePresetResolverTests
     }
 
     [Fact]
-    public void 独立配置启用时_即使全局关闭也应使用课程参数()
+    public void 上课但未配置该课程_应无预设交由loongpen默认兜底()
     {
         var config = Config();
-        config.Global.Enabled = false;
+
+        var resolved = CoursePresetResolver.Resolve(Snapshot(CourseStateKind.Class, "n:化学", "化学"), config);
+
+        Assert.Equal(CourseStateKind.Class, resolved.Kind);
+        Assert.Equal("class", resolved.WireState);
+        Assert.Equal("n:化学", resolved.CourseKey);
+        Assert.Equal("化学", resolved.CourseName);
+        Assert.Null(resolved.NextProfile);
+    }
+
+    [Fact]
+    public void 独立配置启用时_应使用课程参数()
+    {
+        var config = Config();
 
         var resolved = CoursePresetResolver.Resolve(Snapshot(CourseStateKind.Class, "g:physics", "物理"), config);
 
@@ -144,7 +123,7 @@ public class CoursePresetResolverTests
     [InlineData(CourseStateKind.Breaking, "breaking")]
     [InlineData(CourseStateKind.AfterSchool, "after_school")]
     [InlineData(CourseStateKind.NoPlan, "no_plan")]
-    public void 非上课状态_应映射线值并按全局默认给出预设(CourseStateKind kind, string expectedWire)
+    public void 非上课状态_应映射线值且不下发预设(CourseStateKind kind, string expectedWire)
     {
         var config = Config();
 
@@ -154,27 +133,11 @@ public class CoursePresetResolverTests
         Assert.Equal(expectedWire, resolved.WireState);
         Assert.Equal("", resolved.CourseKey);
         Assert.Equal("", resolved.CourseName);
-        Assert.NotNull(resolved.NextProfile);
-        Assert.Equal(config.Global.Profile, resolved.NextProfile);
-    }
-
-    [Theory]
-    [InlineData(CourseStateKind.Breaking, "breaking")]
-    [InlineData(CourseStateKind.AfterSchool, "after_school")]
-    [InlineData(CourseStateKind.NoPlan, "no_plan")]
-    public void 非上课状态且全局关闭_应无预设(CourseStateKind kind, string expectedWire)
-    {
-        var config = Config();
-        config.Global.Enabled = false;
-
-        var resolved = CoursePresetResolver.Resolve(Snapshot(kind), config);
-
-        Assert.Equal(expectedWire, resolved.WireState);
         Assert.Null(resolved.NextProfile);
     }
 
     [Fact]
-    public void 全局启用时_即使课程条目Profile为空也应回退全局默认()
+    public void 课程条目Profile为空_归一化后视为未配置且无预设()
     {
         var config = Config();
         config.Courses["g:broken"] = new CourseProfileEntry { SubjectName = "坏数据", Enabled = true, Profile = null };
@@ -183,8 +146,7 @@ public class CoursePresetResolverTests
         var resolved = CoursePresetResolver.Resolve(Snapshot(CourseStateKind.Class, "g:broken", "坏数据"), config);
 
         Assert.False(config.Courses["g:broken"].Enabled);
-        Assert.NotNull(resolved.NextProfile);
-        Assert.Equal(config.Global.Profile, resolved.NextProfile);
+        Assert.Null(resolved.NextProfile);
     }
 
     [Theory]

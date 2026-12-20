@@ -6,6 +6,33 @@
       xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
       mc:Ignorable="d"
       d:DesignHeight="760" d:DesignWidth="1040">
+    <controls:SettingsPageBase.Resources>
+        <!-- 浅蓝主色调：本页强调色统一使用较浅的蓝色，避免深蓝大面积色块 -->
+        <Color x:Key="SystemAccentColor">#4C9EE4</Color>
+        <Color x:Key="SystemAccentColorLight1">#6FB4EC</Color>
+        <Color x:Key="SystemAccentColorDark1">#3D8ED8</Color>
+        <SolidColorBrush x:Key="CollabAccentBrush" Color="#4C9EE4"/>
+        <SolidColorBrush x:Key="CollabAccentHoverBrush" Color="#3D8ED8"/>
+        <SolidColorBrush x:Key="CollabAccentSoftBrush" Color="#D9ECFB"/>
+        <SolidColorBrush x:Key="CollabAccentBorderBrush" Color="#93C6EF"/>
+        <SolidColorBrush x:Key="CollabAccentTextBrush" Color="#2478BD"/>
+        <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#4C9EE4"/>
+        <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#D9ECFB"/>
+        <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#CBE5FA"/>
+        <!-- 开关与滑杆的强调色（其控件主题不跟随页内 Accent 键，需要单独覆盖） -->
+        <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#4C9EE4"/>
+        <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#3D8ED8"/>
+        <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#3D8ED8"/>
+        <SolidColorBrush x:Key="ToggleSwitchStrokeOn" Color="#4C9EE4"/>
+        <SolidColorBrush x:Key="ToggleSwitchStrokeOnPointerOver" Color="#3D8ED8"/>
+        <SolidColorBrush x:Key="ToggleSwitchStrokeOnPressed" Color="#3D8ED8"/>
+        <SolidColorBrush x:Key="SliderTrackValueFill" Color="#4C9EE4"/>
+        <SolidColorBrush x:Key="SliderTrackValueFillPointerOver" Color="#4C9EE4"/>
+        <SolidColorBrush x:Key="SliderTrackValueFillPressed" Color="#3D8ED8"/>
+        <SolidColorBrush x:Key="SliderThumbBackground" Color="#4C9EE4"/>
+        <SolidColorBrush x:Key="SliderThumbBackgroundPointerOver" Color="#4C9EE4"/>
+        <SolidColorBrush x:Key="SliderThumbBackgroundPressed" Color="#3D8ED8"/>
+    </controls:SettingsPageBase.Resources>
     <controls:SettingsPageBase.Styles>
         <Style Selector="TextBlock.Hint">
             <Setter Property="FontSize" Value="12"/>
@@ -30,7 +57,7 @@
             <Setter Property="HorizontalAlignment" Value="Center"/>
         </Style>
         <Style Selector="TextBlock.CurrentBadgeText">
-            <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource CollabAccentTextBrush}"/>
         </Style>
         <Style Selector="Border.Card">
             <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}"/>
@@ -57,7 +84,9 @@
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
         <Style Selector="Border.CurrentBadge">
-            <Setter Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource CollabAccentSoftBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource CollabAccentBorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="8"/>
             <Setter Property="Padding" Value="6,1"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
@@ -66,9 +95,12 @@
             <Setter Property="Width" Value="32"/>
             <Setter Property="Height" Value="32"/>
             <Setter Property="CornerRadius" Value="16"/>
-            <Setter Property="Background" Value="{DynamicResource AccentFillColorSecondaryBrush}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource CollabAccentSoftBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource CollabAccentBorderBrush}"/>
             <Setter Property="BorderThickness" Value="1"/>
+        </Style>
+        <Style Selector="Border.ListAvatar TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource CollabAccentTextBrush}"/>
         </Style>
         <Style Selector="Border.ListSeparator">
             <Setter Property="Height" Value="1"/>
@@ -95,7 +127,7 @@
             <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}"/>
         </Style>
         <Style Selector="Button.CourseRow.selected">
-            <Setter Property="Background" Value="{DynamicResource AccentFillColorSecondaryBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource CollabAccentSoftBrush}"/>
         </Style>
         <Style Selector="Button.RowRemoveButton">
             <Setter Property="Padding" Value="6,2"/>
@@ -117,8 +149,8 @@
             <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}"/>
         </Style>
         <Style Selector="Button.ChoiceButton.selected">
-            <Setter Property="Background" Value="{DynamicResource AccentFillColorSecondaryBrush}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource CollabAccentSoftBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource CollabAccentBrush}"/>
         </Style>
         <Style Selector="Button.Swatch">
             <Setter Property="Width" Value="30"/>
@@ -131,16 +163,16 @@
         </Style>
         <Style Selector="Button.Swatch.selected">
             <Setter Property="BorderThickness" Value="3"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource CollabAccentBrush}"/>
         </Style>
         <Style Selector="Button.PrimaryButton">
-            <Setter Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource CollabAccentBrush}"/>
             <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Padding" Value="14,6"/>
         </Style>
         <Style Selector="Button.PrimaryButton:pointerover">
-            <Setter Property="Background" Value="{DynamicResource AccentFillColorSecondaryBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource CollabAccentHoverBrush}"/>
         </Style>
         <Style Selector="Button">
             <Setter Property="FontSize" Value="13"/>
@@ -159,7 +191,7 @@
                 <Grid ColumnDefinitions="*,Auto">
                     <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
                         <Border Width="38" Height="38" CornerRadius="10"
-                                Background="{DynamicResource AccentFillColorDefaultBrush}">
+                                Background="{DynamicResource CollabAccentBrush}">
                             <TextBlock Text="协" FontSize="17" FontWeight="SemiBold"
                                        Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}"
                                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
@@ -189,7 +221,7 @@
                     BorderThickness="1">
                 <Grid ColumnDefinitions="Auto,*">
                     <Border Width="4" CornerRadius="2" Margin="0,0,10,0"
-                            Background="{DynamicResource AccentFillColorDefaultBrush}"/>
+                            Background="{DynamicResource CollabAccentBrush}"/>
                     <StackPanel Grid.Column="1" Spacing="2">
                         <TextBlock x:Name="NoticeTitleText" Text="下一次放映生效" FontSize="12" FontWeight="SemiBold"/>
                         <TextBlock x:Name="NoticeBodyText"
@@ -227,7 +259,7 @@
                     </Border>
                     <Border Classes="StatusCard">
                         <StackPanel Spacing="2">
-                            <TextBlock Text="待用默认预设" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                            <TextBlock Text="待用课程预设" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
                             <TextBlock x:Name="StatusPresetText" Text="—" FontSize="15" FontWeight="SemiBold"
                                        TextTrimming="CharacterEllipsis"/>
                             <TextBlock x:Name="StatusPresetSubText" Text="" FontSize="11"
@@ -306,7 +338,7 @@
                             <Grid ColumnDefinitions="*,Auto">
                                 <StackPanel Orientation="Horizontal" Spacing="12">
                                     <Border Width="44" Height="44" CornerRadius="22"
-                                            Background="{DynamicResource AccentFillColorDefaultBrush}"
+                                            Background="{DynamicResource CollabAccentBrush}"
                                             VerticalAlignment="Center">
                                         <TextBlock x:Name="FormAvatarText" Text="全" FontSize="18" FontWeight="SemiBold"
                                                    Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}"
@@ -314,13 +346,13 @@
                                     </Border>
                                     <StackPanel VerticalAlignment="Center" Spacing="2">
                                         <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <TextBlock x:Name="FormTitleText" Text="全局默认" FontSize="18" FontWeight="SemiBold"/>
+                                            <TextBlock x:Name="FormTitleText" Text="选择课程" FontSize="18" FontWeight="SemiBold"/>
                                             <Border x:Name="FormCurrentBadge" IsVisible="False" Classes="CurrentBadge">
                                                 <TextBlock Text="当前课程" FontSize="10" Classes="CurrentBadgeText"/>
                                             </Border>
                                         </StackPanel>
                                         <TextBlock x:Name="FormSubtitleText"
-                                                   Text="对未单独配置或未启用独立配置的课程生效"
+                                                   Text="在左侧选择一门课程进行配置"
                                                    FontSize="12"
                                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                                    TextWrapping="Wrap"/>
@@ -328,16 +360,16 @@
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                     <Button x:Name="CopyButton" Content="复制到…" Click="OnCopyClick"/>
-                                    <Button x:Name="ResetButton" Content="恢复全局默认" Click="OnResetClick"/>
+                                    <Button x:Name="ResetButton" Content="恢复默认参数" Click="OnResetClick"/>
                                 </StackPanel>
                             </Grid>
 
-                            <!-- 独立配置 / 全局生效开关 -->
+                            <!-- 独立配置开关 -->
                             <Border Classes="Card" Padding="12,10">
                                 <Grid ColumnDefinitions="*,Auto">
                                     <StackPanel Spacing="2" VerticalAlignment="Center">
-                                        <TextBlock x:Name="IndependentLabel" Text="对未配置课程生效" FontWeight="SemiBold"/>
-                                        <TextBlock x:Name="IndependentHint" Text="关闭后这些课程保持 loongpen 原有默认行为"
+                                        <TextBlock x:Name="IndependentLabel" Text="启用独立配置" FontWeight="SemiBold"/>
+                                        <TextBlock x:Name="IndependentHint" Text="关闭后使用 loongpen 设置中的全局默认预设"
                                                    FontSize="11"
                                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                                    TextWrapping="Wrap"/>
@@ -355,7 +387,7 @@
                                     Background="{DynamicResource LayerFillColorDefaultBrush}"
                                     BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
                                     BorderThickness="1">
-                                <TextBlock Text="当前继承全局默认预设，打开「启用独立配置」后可单独调整。"
+                                <TextBlock Text="当前未启用独立配置，将使用 loongpen 设置中的全局默认预设；打开「启用独立配置」后可单独调整。"
                                            FontSize="12"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                            TextWrapping="Wrap"/>
@@ -413,6 +445,26 @@
                                         <TextBlock x:Name="ModeNoteText"
                                                    Text="进入放映时不启用任何批注工具，画面点击正常翻页。"
                                                    Classes="Hint"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- 快捷颜色 -->
+                                <Border Classes="Card">
+                                    <StackPanel Spacing="8">
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <StackPanel Spacing="2">
+                                                <TextBlock Text="快捷颜色" Classes="GroupTitle"/>
+                                                <TextBlock Text="开启后点击批注，在侧边栏批注按钮下方展开三个快捷色块（从上至下）；点选即可换色"
+                                                           Classes="Hint"/>
+                                            </StackPanel>
+                                            <ToggleSwitch Grid.Column="1" x:Name="QuickColorSwitch"
+                                                          OnContent="开" OffContent="关"
+                                                          VerticalAlignment="Center"
+                                                          IsCheckedChanged="OnQuickColorSwitchChanged"/>
+                                        </Grid>
+                                        <StackPanel x:Name="QuickColorBody" Spacing="6">
+                                            <StackPanel x:Name="QuickColorRowsPanel" Spacing="6"/>
+                                        </StackPanel>
                                     </StackPanel>
                                 </Border>
 

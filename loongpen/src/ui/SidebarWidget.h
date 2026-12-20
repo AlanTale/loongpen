@@ -22,10 +22,14 @@
 // ============================================================================
 
 #include <QWidget>
+#include <QElapsedTimer>
 #include "common/Contracts.h"
 
+class QAbstractButton;
+class QPushButton;
 class QToolButton;
 class QScrollArea;
+class QTimer;
 
 namespace lp {
 
@@ -86,8 +90,28 @@ private:
     // 按钮同样走这条路径，因此它既能拖、也能点。
     bool eventFilter(QObject* watched, QEvent* event) override;
 
-    void applyCollapseVisual();             // 按收起态切换按钮显隐、图标与文案
-    void applyBarHeight();                  // 按收起态与可用高度设定栏高
+    void applyCollapseVisual();             // 终态：按收起态切换按钮显隐、图标与文案
+    void applyToggleAppearance(bool collapsed); // 只更新末位「收起/展开」按钮图标与文案
+    void beginCollapseTransition(bool collapsed); // 收起/展开：启动平滑过渡或直接落终态
+    void startHeightAnimation(int targetHeight);  // 从当前栏高平滑过渡到目标栏高
+    void onAnimTick();                      // 过渡帧：按缓动曲线推进栏高
+    void pauseHeightAnimation();            // 按住拖动时暂挂过渡（让位给手势）
+    void resumeHeightAnimation();           // 松手后从当前栏高续播到目标
+    void finishHeightTransition();          // 过渡收尾：落终态并恢复滚动区常态
+    void applyTransitionHeight(int h);      // 过渡帧：改栏高、内容贴底、按中心重摆位
+    void pinActiveContentToBottom();        // 过渡中按钮列底边贴住栏底（不跳位）
+    void settleContentLayout(bool keepBottom = false); // 恢复滚动区常态（滚动条策略/位置）
+    void positionSelfInClient();            // 按中心比例与当前栏高自摆位（逐帧居中）
+    void syncFloatingElements();            // 刷新按钮选中态/箭头/参数面板显隐与摆位
+    int targetBarHeight() const;            // 当前状态/客户区下的目标栏高
+    int expandedBarHeight() const;          // 展开态完整内容高度（含快捷选色区）
+    bool quickAreaShouldShow() const;       // 是否应展示快捷选色区（配置开 + 批注激活）
+    void syncQuickColorButtons();           // 刷新 3 个快捷色块的配色、提示与选中态
+    void onQuickColorClicked(int index);    // 点快捷色块：立即切换当前笔色并同步选中态
+    void maybeAnimateQuickArea();           // 批注/快捷配置变化：展开或收起快捷选区
+    void startQuickAreaAnimation(bool show); // 快捷选区平滑展开/收起（栏高随之变化）
+    void applyQuickTransitionHeight(int qh); // 快捷选区过渡帧：改区域高度与栏高并居中
+    void setQuickAreaHeight(int qh);        // 设置快捷选区当前渲染高度（0=隐藏）
     void dragBarTo(int top);                // 把栏移到指定顶边（钳制在客户区内）
     void updatePanelVisibility();           // 按共享状态显示/隐藏当前工具面板
     QRect arrowRect(int buttonCenterY) const;
@@ -96,6 +120,8 @@ private:
     Side m_side;
     SidebarState* m_state = nullptr;        // 非本对象所有（AppController 持有）
     QToolButton* m_btns[6] = {};            // 5 功能按钮 + 末位收起/展开
+    QWidget* m_quickColorBox = nullptr;     // 批注按钮下方的快捷选色区容器
+    QVector<QPushButton*> m_quickColorBtns; // 从上至下 3 个快捷色块
     QScrollArea* m_scroll = nullptr;
     ArrowBubble* m_arrow = nullptr;
     PenPanel* m_penPanel = nullptr;
@@ -103,6 +129,21 @@ private:
 
     int m_availableHeight = 0;              // 最近一次 setAvailableHeight 收到的客户区高度
     bool m_renderedCollapsed = false;       // 本侧上次渲染的收起态（用于检测切换）
+
+    // —— 收起/展开平滑过渡 ——
+    // 逐帧自己改变栏高与位置（不使用系统窗口特效：无合成器的 X11 环境下
+    // 窗口特效不可控），约 0.2s、先快后慢。
+    QTimer* m_animTimer = nullptr;          // 过渡节拍（约 60 帧/秒）
+    QElapsedTimer m_animClock;              // 本轮过渡已播时长
+    int m_animFrom = 0;                     // 本轮过渡起始栏高
+    int m_animTo = 0;                       // 本轮过渡目标栏高
+    int m_animDuration = 0;                 // 本轮过渡总时长（按行程比例）
+    bool m_transitioning = false;           // 高度过渡进行中（收起/展开或快捷选区）
+    bool m_animPaused = false;              // 按住期间暂挂，松手后续播
+    bool m_quickTransition = false;         // 当前过渡是否为快捷选区的展开/收起
+    int m_animQuickFrom = 0;                // 快捷选区过渡起始高度
+    int m_animQuickTo = 0;                  // 快捷选区过渡目标高度
+    int m_quickHeight = 0;                  // 当前渲染的快捷选区高度（0=隐藏）
 
     // —— 上下拖动状态 ——
     bool m_dragPressed = false;             // 已按下（尚未判定是拖动还是点击）

@@ -5,6 +5,7 @@
 #include "ui/SettingsDialog.h"
 
 #include "ui/AboutPage.h"
+#include "ui/DefaultPresetPage.h"
 #include "ui/Theme.h"
 #include "ui/TutorialPage.h"
 
@@ -106,12 +107,14 @@ SettingsDialog::SettingsDialog(SnapshotFn snapshot, RecheckFn recheck,
     m_nav->setFrameShape(QFrame::NoFrame);
     m_nav->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_nav->addItem(QStringLiteral("主页"));
+    m_nav->addItem(QStringLiteral("全局默认"));
     m_nav->addItem(QStringLiteral("教程"));
     m_nav->addItem(QStringLiteral("关于"));
 
     m_stack = new QStackedWidget(this);
     m_stack->setObjectName(QStringLiteral("settingsStack"));
     m_stack->addWidget(buildHomePage());
+    m_stack->addWidget(new DefaultPresetPage(m_stack));
     m_stack->addWidget(new TutorialPage(m_stack));
     m_aboutPage = new AboutPage(m_update, m_stack);
     m_stack->addWidget(m_aboutPage);
@@ -206,7 +209,7 @@ QWidget* SettingsDialog::buildHomePage()
     auto* head = new QVBoxLayout;
     head->setSpacing(4);
     head->addWidget(makeLabel(QStringLiteral("主页"), "pageTitle"));
-    head->addWidget(makeLabel(QStringLiteral("运行状态与 WPS 加载项"), "pageSubtitle"));
+    head->addWidget(makeLabel(QStringLiteral("运行状态、WPS 加载项与 ClassIsland 协作"), "pageSubtitle"));
     root->addLayout(head);
 
     // —— 卡片 A：运行状态 ——

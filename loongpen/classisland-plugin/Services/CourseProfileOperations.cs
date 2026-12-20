@@ -3,20 +3,20 @@ using Loongpen.ClassIsland.CourseCollab.Models;
 namespace Loongpen.ClassIsland.CourseCollab.Services;
 
 /// <summary>
-/// 课程独立配置的纯模型操作：启用 / 关闭 / 重置为全局默认。
+/// 课程独立配置的纯模型操作：启用 / 关闭 / 恢复默认参数。
+/// 全局默认预设已移至 loongpen 设置页；独立配置的初始参数与重置参数使用出厂默认预设。
 /// 不涉及持久化与事件通知，由设置页与测试直接调用。
 /// </summary>
 public static class CourseProfileOperations
 {
     /// <summary>
-    /// 启用某门课程的独立配置：不存在则新建条目，并复制当前全局默认参数。
+    /// 启用某门课程的独立配置：不存在则新建条目，并写入出厂默认参数。
     /// 已启用且已有参数副本时保持原参数不变（幂等）。
     /// </summary>
     public static void EnableIndependent(CourseProfilesConfig config, string key, string subjectName)
     {
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(key);
-        EnsureGlobal(config);
 
         if (!config.Courses.TryGetValue(key, out var entry) || entry == null)
         {
@@ -39,12 +39,12 @@ public static class CourseProfileOperations
             return;
         }
 
-        entry.Profile = config.Global.Profile.Clone();
+        entry.Profile = new CourseProfile();
         entry.Enabled = true;
     }
 
     /// <summary>
-    /// 关闭某门课程的独立配置：丢弃独立覆盖并恢复继承全局默认。
+    /// 关闭某门课程的独立配置：丢弃独立覆盖并恢复使用 loongpen 全局默认预设。
     /// 保留条目与科目名称（便于设置页提示与再次启用）。
     /// </summary>
     public static void DisableIndependent(CourseProfilesConfig config, string key)
@@ -61,14 +61,13 @@ public static class CourseProfileOperations
     }
 
     /// <summary>
-    /// 将某门课程的独立配置重置为全局默认参数（复制一份新副本），保持启用状态不变。
-    /// 条目不存在时新建（subjectName 为空、未启用），同样写入全局参数副本。
+    /// 将某门课程的独立配置恢复为出厂默认参数（新副本），保持启用状态不变。
+    /// 条目不存在时新建（subjectName 为空、未启用），同样写入出厂默认参数。
     /// </summary>
-    public static void ResetToGlobal(CourseProfilesConfig config, string key)
+    public static void ResetToDefaults(CourseProfilesConfig config, string key)
     {
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(key);
-        EnsureGlobal(config);
 
         if (!config.Courses.TryGetValue(key, out var entry) || entry == null)
         {
@@ -80,18 +79,12 @@ public static class CourseProfileOperations
             };
             config.Courses[key] = entry;
         }
-        entry.Profile = config.Global.Profile.Clone();
+        entry.Profile = new CourseProfile();
     }
 
     /// <summary>复制一套预设参数（空值回退默认预设）</summary>
     public static CourseProfile CloneProfile(CourseProfile? profile)
     {
         return profile?.Clone() ?? new CourseProfile();
-    }
-
-    private static void EnsureGlobal(CourseProfilesConfig config)
-    {
-        config.Global ??= new GlobalProfileSettings();
-        config.Global.Profile ??= new CourseProfile();
     }
 }

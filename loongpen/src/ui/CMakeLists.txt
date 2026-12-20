@@ -14,6 +14,7 @@ set(LPUI_SOURCES
     Theme.h             Theme.cpp
     SettingsStatus.h    SettingsStatus.cpp
     SettingsDialog.h    SettingsDialog.cpp
+    DefaultPresetPage.h DefaultPresetPage.cpp
     TutorialPage.h      TutorialPage.cpp
     AboutPage.h         AboutPage.cpp
 )

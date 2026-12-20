@@ -772,6 +772,73 @@ CollabPluginInstallResult installImpl(const QString& sourceDir, const QString& d
     return result;
 }
 
+// 只读探测实现：绝不创建目录、写文件或改指纹。
+CollabPluginInstallResult probeImpl(const QString& sourceDir, const QString& dataRoot)
+{
+    CollabPluginInstallResult result;
+
+    const PluginSource src = inspectSource(sourceDir);
+    if (!src.valid) {
+        result.state = CollabPluginInstallResult::State::NoSource;
+        result.message = QStringLiteral("未找到有效的 ClassIsland 插件源"
+                                        "（manifest.yml / 入口 DLL）：%1")
+                             .arg(sourceDir);
+        return result;
+    }
+    result.version = src.version;
+    result.classIslandRunning = isClassIslandRunning();
+
+    const QString root = dataRoot.isEmpty() ? detectDataDirImpl() : dataRoot;
+    if (root.isEmpty()) {
+        result.state = CollabPluginInstallResult::State::NoClassIsland;
+        result.message = QStringLiteral("未检测到 ClassIsland 数据目录");
+        return result;
+    }
+    if (!QFileInfo(root).isDir()) {
+        result.state = CollabPluginInstallResult::State::Failed;
+        result.message = QStringLiteral("ClassIsland 数据目录不存在：%1").arg(root);
+        return result;
+    }
+
+    const QString destDir = QDir(root).filePath(
+        QStringLiteral("Plugins/%1").arg(QLatin1String(kPluginId)));
+    result.targetPath = destDir;
+
+    QString targetError;
+    if (!validateTargetDir(destDir, &targetError)) {
+        result.state = CollabPluginInstallResult::State::Failed;
+        result.message = targetError;
+        return result;
+    }
+
+    const bool destExisted = QFileInfo(destDir).isDir()
+        && !QDir(destDir)
+                .entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden)
+                .isEmpty();
+    if (!destExisted) {
+        result.state = CollabPluginInstallResult::State::NotInstalled;
+        result.message = QStringLiteral(
+            "尚未安装 ClassIsland 插件，可点击“重新安装插件”手动安装");
+        return result;
+    }
+
+    const QStringList sourceNames = listSourceFiles(src.dir);
+    for (const QString& name : sourceNames) {
+        const QString srcHash = sha256File(QDir(src.dir).filePath(name));
+        const QString dstHash = sha256File(QDir(destDir).filePath(name));
+        if (srcHash.isEmpty() || dstHash != srcHash) {
+            result.state = CollabPluginInstallResult::State::Outdated;
+            result.message = QStringLiteral(
+                "已检测到 ClassIsland 插件，但文件不是最新版本，可点击“自动检测”或“重新安装插件”更新");
+            return result;
+        }
+    }
+
+    result.state = CollabPluginInstallResult::State::AlreadyInstalled;
+    result.message = QStringLiteral("ClassIsland 插件已安装且为最新版本：%1").arg(destDir);
+    return result;
+}
+
 // 卸载实现：仅删除插件目录与安装指纹；绝不触碰 ClassIsland 插件配置目录
 // （如 course-profiles.json）与其它插件目录。
 CollabPluginInstallResult uninstallImpl(const QString& dataRoot)
@@ -869,7 +936,7 @@ CollabPluginInstallResult ensureClassIslandPluginInstalled()
     const QString source = resolvePluginSource();
     if (source.isEmpty()) {
         result.state = CollabPluginInstallResult::State::NoSource;
-        result.message = QStringLiteral("未找到 ClassIsland 插件发布目录，跳过自动安装");
+        result.message = QStringLiteral("未找到 ClassIsland 插件发布目录");
         LP_DEBUG("COLLAB", "安装器：%s", qPrintable(result.message));
         return result;
     }
@@ -880,6 +947,31 @@ CollabPluginInstallResult ensureClassIslandPluginInstalled(const QString& source
                                                            const QString& dataRoot)
 {
     return installImpl(sourceDir, dataRoot, /*force=*/false);
+}
+
+CollabPluginInstallResult inspectClassIslandPluginStatus()
+{
+    CollabPluginInstallResult result;
+    if (::geteuid() == 0) {
+        result.state = CollabPluginInstallResult::State::SkippedRoot;
+        result.message = QStringLiteral(
+            "以 root 运行，跳过 ClassIsland 插件检测（请用桌面用户直接启动 loongpen）");
+        return result;
+    }
+
+    const QString source = resolvePluginSource();
+    if (source.isEmpty()) {
+        result.state = CollabPluginInstallResult::State::NoSource;
+        result.message = QStringLiteral("未找到 ClassIsland 插件发布目录");
+        return result;
+    }
+    return probeImpl(source, QString());
+}
+
+CollabPluginInstallResult inspectClassIslandPluginStatus(const QString& sourceDir,
+                                                         const QString& dataRoot)
+{
+    return probeImpl(sourceDir, dataRoot);
 }
 
 CollabPluginInstallResult reinstallClassIslandPlugin(const QString& sourceDir,

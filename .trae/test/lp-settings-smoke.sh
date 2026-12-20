@@ -2,7 +2,8 @@
 # ============================================================================
 # lp-settings-smoke.sh —— 设置界面冒烟
 #
-#   1) 离屏 QtWidgets 断言：三页导航、主页状态、教程四步、关于版本、
+#   1) 离屏 QtWidgets 断言：四页导航（主页/全局默认/教程/关于）、主页状态、
+#      全局默认预设编辑与持久化（无启用开关、恢复出厂设置、单科协作引导语）、教程四步、关于版本、
 #      「重新检测 / 重新安装 / 卸载 / 关闭服务 / 退出应用」回调、
 #      10 种安装状态映射、关闭只隐藏；
 #   2) Xvfb 冒烟：后台启动不弹设置；--show-settings 唤起已有实例/首次启动；
@@ -54,12 +55,15 @@ cat > "$D/test_settings.cpp" <<'EOF'
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
+#include <QSlider>
 #include <QStackedWidget>
 #include <QTimer>
 
 #include <cstdio>
 
+#include "ink/DefaultPreset.h"
 #include "ink/PenSettingsImpl.h"
+#include "ui/DefaultPresetPage.h"
 #include "ui/SettingsDialog.h"
 #include "ui/SettingsStatus.h"
 
@@ -226,16 +230,27 @@ int main(int argc, char** argv)
 
     auto* nav = dlg.findChild<QListWidget*>("settingsNav");
     auto* stack = dlg.findChild<QStackedWidget*>("settingsStack");
-    check(nav && nav->count() == 3, "nav has 3 items");
-    check(stack && stack->count() == 3, "stack has 3 pages");
+    check(nav && nav->count() == 4, "nav has 4 items");
+    check(stack && stack->count() == 4, "stack has 4 pages");
+    if (nav) {
+        check(nav->item(0)->text() == QStringLiteral("主页"), "nav order: home first");
+        check(nav->item(1)->text() == QStringLiteral("全局默认"),
+              "nav order: global default below home");
+        check(nav->item(2)->text() == QStringLiteral("教程"),
+              "nav order: tutorial above about");
+        check(nav->item(3)->text() == QStringLiteral("关于"), "nav order: about last");
+    }
 
     if (nav && stack) {
         nav->setCurrentRow(1);
         QCoreApplication::processEvents();
-        check(stack->currentIndex() == 1, "nav row 1 -> page 1");
+        check(stack->currentIndex() == 1, "nav row 1 -> global default page");
         nav->setCurrentRow(2);
         QCoreApplication::processEvents();
-        check(stack->currentIndex() == 2, "nav row 2 -> page 2");
+        check(stack->currentIndex() == 2, "nav row 2 -> tutorial page");
+        nav->setCurrentRow(3);
+        QCoreApplication::processEvents();
+        check(stack->currentIndex() == 3, "nav row 3 -> about page");
         nav->setCurrentRow(0);
         QCoreApplication::processEvents();
     }
@@ -321,7 +336,7 @@ int main(int argc, char** argv)
     check(updateBtn && updateStatus && updateInstall, "about update widgets");
     check(updateToggle != nullptr, "about update toggle exists");
     if (nav && stack) {
-        nav->setCurrentRow(2);
+        nav->setCurrentRow(3);
         QCoreApplication::processEvents();
     }
     if (updateBtn && updateStatus) {
@@ -420,56 +435,186 @@ int main(int argc, char** argv)
         check(!updateInstall->isVisible(), "install hidden after reset");
     }
 
-    // —— 关于页默认笔型切换：立即生效 + 写入 pen.ini 持久化 ——
-    auto* penKindBtn = dlg.findChild<QPushButton*>("aboutPenKindButton");
-    check(penKindBtn != nullptr, "pen kind button exists");
-    if (penKindBtn) {
+    // —— 全局默认页：预设编辑、持久化与出厂默认恢复 ——
+    auto* defaultPage = dlg.findChild<lp::DefaultPresetPage*>("defaultPresetPage");
+    check(defaultPage != nullptr, "global default page exists");
+    auto* defaultResetBtn = dlg.findChild<QPushButton*>("defaultResetButton");
+    auto* collabTip = dlg.findChild<QLabel*>("defaultPresetCollabTip");
+    auto* collapsedExpanded = dlg.findChild<QPushButton*>("defaultCollapsedExpanded");
+    auto* collapsedCollapsed = dlg.findChild<QPushButton*>("defaultCollapsedCollapsed");
+    auto* modeNone = dlg.findChild<QPushButton*>("defaultModeNone");
+    auto* modePen = dlg.findChild<QPushButton*>("defaultModePen");
+    auto* modeEraser = dlg.findChild<QPushButton*>("defaultModeEraser");
+    auto* kindSoft = dlg.findChild<QPushButton*>("defaultKindSoft");
+    auto* kindHard = dlg.findChild<QPushButton*>("defaultKindHard");
+    auto* widthSlider = dlg.findChild<QSlider*>("defaultWidthSlider");
+    auto* widthValue = dlg.findChild<QLabel*>("defaultWidthValue");
+    auto* swatchRed = dlg.findChild<QPushButton*>("defaultSwatchRed");
+    auto* swatchBlue = dlg.findChild<QPushButton*>("defaultSwatchBlue");
+    auto* colorName = dlg.findChild<QLabel*>("defaultColorName");
+    auto* eraser32 = dlg.findChild<QPushButton*>("defaultEraser32");
+    auto* eraser128 = dlg.findChild<QPushButton*>("defaultEraser128");
+    auto* quickOff = dlg.findChild<QPushButton*>("defaultQuickColorOff");
+    auto* quickOn = dlg.findChild<QPushButton*>("defaultQuickColorOn");
+    auto* quickSlots = dlg.findChild<QWidget*>("defaultQuickSlots");
+    auto* quick1Red = dlg.findChild<QPushButton*>("defaultQuickSlot1Red");
+    auto* quick1Green = dlg.findChild<QPushButton*>("defaultQuickSlot1Green");
+    auto* quick2Blue = dlg.findChild<QPushButton*>("defaultQuickSlot2Blue");
+    auto* quick3Green = dlg.findChild<QPushButton*>("defaultQuickSlot3Green");
+    auto* quick3Yellow = dlg.findChild<QPushButton*>("defaultQuickSlot3Yellow");
+    auto* summary = dlg.findChild<QLabel*>("defaultSummaryLabel");
+    check(defaultResetBtn && collabTip && collapsedExpanded && collapsedCollapsed && modeNone
+              && modePen && modeEraser && kindSoft && kindHard && widthSlider && widthValue
+              && swatchRed && swatchBlue && colorName && eraser32 && eraser128 && summary,
+          "global default widgets exist");
+    check(quickOff && quickOn && quickSlots && quick1Red && quick1Green && quick2Blue
+              && quick3Green && quick3Yellow,
+          "quick color widgets exist");
+    check(dlg.findChild<QPushButton*>("defaultEnabledButton") == nullptr,
+          "enable switch removed from global default page");
+    check(collabTip && collabTip->text()
+              == QStringLiteral("若想为单科个性化预设，请安装并转到Classisland协作插件"),
+          "collab plugin tip shown under subtitle");
+    if (defaultPage && defaultResetBtn && collabTip && collapsedExpanded && collapsedCollapsed
+        && modeNone && modePen && modeEraser && kindSoft && kindHard && widthSlider
+        && widthValue && swatchRed && swatchBlue && colorName && eraser32 && eraser128
+        && summary && quickOff && quickOn && quickSlots && quick1Red && quick1Green
+        && quick2Blue && quick3Green && quick3Yellow) {
         auto* ps = lp::PenSettingsImpl::instance();
-        check(penKindBtn->text() == QStringLiteral("硬笔"),
-              "pen kind button initial 硬笔");
-        check(ps->penKind() == lp::PenKind::Soft, "default pen kind soft");
 
-        penKindBtn->click();
+        // 初始状态：展开/不启用/软笔/5px/红色/64px
+        check(collapsedExpanded->isChecked(), "default collapsed initially expanded");
+        check(modeNone->isChecked(), "default mode initially none");
+        check(kindSoft->isChecked(), "default kind initially soft");
+        check(widthSlider->value() == 5 && widthValue->text() == QStringLiteral("5 px"),
+              "default width initially 5 px");
+        check(colorName->text() == QStringLiteral("红色"), "default color initially red");
+        check(summary->text().contains(QStringLiteral("展开 · 不启用 · 软笔 5px · 红色 · 橡皮 64px")),
+              "default summary initial");
+        check(quickOff->isChecked() && quick1Red->isChecked() && quick2Blue->isChecked()
+                  && quick3Green->isChecked(),
+              "quick colors initially off with red/blue/green");
+        check(!quickSlots->isEnabled(), "quick color slots disabled while feature off");
+
+        // 编辑全部字段：收起 / 批注 / 硬笔 / 12px / 蓝色 / 128px / 快捷颜色开启 绿/蓝/黄
+        collapsedCollapsed->click();
+        modePen->click();
+        kindHard->click();
+        widthSlider->setValue(12);
+        swatchBlue->click();
+        eraser128->click();
+        quickOn->click();
+        check(quickSlots->isEnabled(), "quick color slots enabled after turning on");
+        quick1Green->click();
+        quick3Yellow->click();
         QCoreApplication::processEvents();
-        check(penKindBtn->text() == QStringLiteral("软笔"),
-              "pen kind button becomes 软笔");
-        check(ps->penKind() == lp::PenKind::Hard, "pen kind switched to hard");
+        check(ps->penKind() == lp::PenKind::Hard, "global default kind applied to runtime");
+        check(widthValue->text() == QStringLiteral("12 px"), "width label follows slider");
+        check(colorName->text() == QStringLiteral("蓝色"), "color label follows swatch");
+        check(summary->text().contains(QStringLiteral("收起 · 批注 · 硬笔 12px · 蓝色 · 橡皮 128px")),
+              "default summary updated");
+        check(summary->text().contains(QStringLiteral("快捷颜色 绿色/蓝色/黄色")),
+              "default summary shows quick colors");
+        check(quick1Green->isChecked() && quick2Blue->isChecked() && quick3Yellow->isChecked(),
+              "quick color selection highlights updated");
+
         {
+            const lp::DefaultPreset saved = lp::DefaultPreset::load();
+            check(saved.collapsed
+                      && saved.mode == QStringLiteral("pen")
+                      && saved.penKind == lp::PenKind::Hard && saved.penWidth == 12
+                      && saved.penColor.rgb() == QColor(0x00, 0x72, 0xC6).rgb()
+                      && saved.eraserSize == 128
+                      && saved.quickColorEnabled
+                      && saved.quickColors == QStringList({ "green", "blue", "yellow" }),
+                  "global default persisted");
             QSettings store(QSettings::IniFormat, QSettings::UserScope,
                             QStringLiteral("loongpen"), QStringLiteral("pen"));
-            check(store.value(QStringLiteral("pen/kind")).toString()
-                      == QStringLiteral("hard"), "pen.ini persisted hard");
+            check(store.value(QStringLiteral("default/collapsed")).toBool()
+                      && store.value(QStringLiteral("default/mode")).toString()
+                             == QStringLiteral("pen")
+                      && store.value(QStringLiteral("default/penWidth")).toInt() == 12
+                      && store.value(QStringLiteral("default/penColor")).toString()
+                             == QStringLiteral("blue")
+                      && store.value(QStringLiteral("default/eraserSize")).toInt() == 128
+                      && store.value(QStringLiteral("default/quickColorEnabled")).toBool()
+                      && store.value(QStringLiteral("default/quickColor1")).toString()
+                             == QStringLiteral("green")
+                      && store.value(QStringLiteral("default/quickColor2")).toString()
+                             == QStringLiteral("blue")
+                      && store.value(QStringLiteral("default/quickColor3")).toString()
+                             == QStringLiteral("yellow")
+                      && store.value(QStringLiteral("pen/kind")).toString()
+                             == QStringLiteral("hard"),
+                  "pen.ini stores global default keys");
         }
 
-        // 下次放映的 reset() 应沿用持久化默认值，而不是回软笔
+        // 下次放映的 reset() 沿用持久化默认笔型，不因页面编辑而丢失
         ps->reset();
-        check(ps->penKind() == lp::PenKind::Hard,
-              "reset keeps persisted default");
+        check(ps->penKind() == lp::PenKind::Hard, "reset keeps persisted default kind");
 
-        penKindBtn->click();
-        QCoreApplication::processEvents();
-        check(penKindBtn->text() == QStringLiteral("硬笔"),
-              "pen kind button back to 硬笔");
-        check(ps->penKind() == lp::PenKind::Soft, "pen kind switched back to soft");
+        // 非法配置归一化：坏模式/越界宽度/未知颜色/非档位橡皮自动回退
         {
             QSettings store(QSettings::IniFormat, QSettings::UserScope,
                             QStringLiteral("loongpen"), QStringLiteral("pen"));
-            check(store.value(QStringLiteral("pen/kind")).toString()
-                      == QStringLiteral("soft"), "pen.ini persisted soft");
+            store.setValue(QStringLiteral("default/mode"), QStringLiteral("bogus"));
+            store.setValue(QStringLiteral("default/penWidth"), 99);
+            store.setValue(QStringLiteral("default/penColor"), QStringLiteral("purple"));
+            store.setValue(QStringLiteral("default/eraserSize"), 77);
+            store.setValue(QStringLiteral("default/quickColorEnabled"), true);
+            store.setValue(QStringLiteral("default/quickColor1"), QStringLiteral("purple"));
+            store.setValue(QStringLiteral("default/quickColor2"), QString());
+            store.setValue(QStringLiteral("default/quickColor3"), QStringLiteral("white"));
+            store.sync();
+            const lp::DefaultPreset n = lp::DefaultPreset::load();
+            check(n.mode == QStringLiteral("none") && n.penWidth == 20
+                      && n.penColor.rgb() == QColor(0xE6, 0x00, 0x00).rgb()
+                      && n.eraserSize == 64
+                      && n.quickColorEnabled
+                      && n.quickColors == QStringList({ "red", "blue", "white" }),
+                  "invalid global default normalized");
         }
-
-        // 「重置」路径：删除默认笔型配置并回到出厂软笔
-        penKindBtn->click();
+        defaultPage->reload();
         QCoreApplication::processEvents();
-        ps->resetToFactory();
-        check(ps->penKind() == lp::PenKind::Soft, "factory reset back to soft");
-        check(penKindBtn->text() == QStringLiteral("硬笔"),
-              "button back to 硬笔 after factory reset");
+        check(modeNone->isChecked() && widthSlider->value() == 20
+                  && colorName->text() == QStringLiteral("红色")
+                  && quickOn->isChecked() && quickSlots->isEnabled()
+                  && quick1Red->isChecked() && quick2Blue->isChecked()
+                  && dlg.findChild<QPushButton*>("defaultQuickSlot3White")->isChecked(),
+              "page reload reflects normalized values");
+
+        // 「恢复出厂设置」按钮：清空 pen.ini 并恢复出厂默认
+        // 先恢复到非默认状态再点按钮，确保按钮确实执行重置
+        collapsedCollapsed->click();
+        modePen->click();
+        kindHard->click();
+        widthSlider->setValue(15);
+        swatchBlue->click();
+        eraser128->click();
+        quickOn->click();
+        dlg.findChild<QPushButton*>("defaultQuickSlot1Black")->click();
+        QCoreApplication::processEvents();
+        check(ps->penKind() == lp::PenKind::Hard && widthSlider->value() == 15
+                  && quickOn->isChecked(),
+              "prepared non-default state before factory reset");
+        defaultResetBtn->click();
+        QCoreApplication::processEvents();
+        check(ps->penKind() == lp::PenKind::Soft, "factory reset button back to soft");
+        check(collapsedExpanded->isChecked() && modeNone->isChecked()
+                  && kindSoft->isChecked() && widthSlider->value() == 5
+                  && widthValue->text() == QStringLiteral("5 px")
+                  && colorName->text() == QStringLiteral("红色")
+                  && quickOff->isChecked() && !quickSlots->isEnabled()
+                  && quick1Red->isChecked() && quick2Blue->isChecked() && quick3Green->isChecked()
+                  && summary->text().contains(QStringLiteral("展开 · 不启用 · 软笔 5px · 红色 · 橡皮 64px")),
+              "page back to factory defaults after reset button");
         {
             QSettings store(QSettings::IniFormat, QSettings::UserScope,
                             QStringLiteral("loongpen"), QStringLiteral("pen"));
             check(!QFile::exists(store.fileName()), "pen.ini removed by reset");
         }
+        check(dlg.findChild<QPushButton*>("aboutPenKindButton") == nullptr,
+              "legacy about pen kind button removed");
     }
 
     dlg.close();

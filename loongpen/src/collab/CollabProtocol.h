@@ -9,8 +9,11 @@
 //   state      : class | breaking | after_school | no_plan | disabled
 //   courseKey  : 字符串（或 null → 空串），长度上限 256
 //   courseName : 字符串（或 null → 空串），长度上限 128
-//   nextProfile: null 或对象（六个字段：collapsed / mode / penKind /
-//                penWidth / penColor / eraserSize）
+//   nextProfile: null 或对象（六个必填字段：collapsed / mode / penKind /
+//                penWidth / penColor / eraserSize；两个可选字段：
+//                quickColorEnabled（布尔，缺省 false）与 quickColors
+//                （恰好 3 个六色调色板颜色名，缺省 ["red","blue","green"]，
+//                 从上至下对应侧栏批注按钮下方的快捷色块））
 //   sentAt     : 字符串（诊断用，可缺省；存在时必须为字符串）
 //
 // 校验失败一律整条丢弃（parseCollabLine 返回 false 并给出中文原因）；
@@ -19,6 +22,7 @@
 
 #include <QByteArray>
 #include <QString>
+#include <QStringList>
 #include <QtGlobal>
 
 namespace lp {
@@ -30,7 +34,7 @@ constexpr int kMaxCollabLineBytes = 16384;
 constexpr int kMaxCollabCourseKeyLen  = 256;
 constexpr int kMaxCollabCourseNameLen = 128;
 
-// 下一次进入放映时应用的批注预设（六个白名单字段）
+// 下一次进入放映时应用的批注预设（六个必填字段 + 两个快捷颜色可选字段）
 struct CollabPreset {
     bool collapsed = false;                       // 侧边栏收起/展开
     QString mode = QStringLiteral("none");        // none | pen | eraser
@@ -38,6 +42,11 @@ struct CollabPreset {
     int penWidth = 5;                             // 1..20
     QString penColor = QStringLiteral("red");     // black|white|red|yellow|green|blue
     int eraserSize = 64;                          // 32 | 64 | 128
+
+    // 批注快捷选色（可选字段，缺省关闭 + 红/蓝/绿）
+    bool quickColorEnabled = false;
+    QStringList quickColors = { QStringLiteral("red"), QStringLiteral("blue"),
+                                QStringLiteral("green") };
 };
 
 // 一次有效快照的完整内容

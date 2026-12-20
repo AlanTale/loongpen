@@ -27,7 +27,7 @@ public sealed class ResolvedPreset
 /// 预设合成规则：
 /// 总开关关闭 → disabled / nextProfile=null；
 /// 上课中且该课程独立配置已启用 → 课程参数；
-/// 其他情况 → 全局默认开启时为全局参数，否则为 null。
+/// 其他情况 → nextProfile=null（由 loongpen 设置页的全局默认预设兜底，插件不覆盖）。
 /// </summary>
 public static class CoursePresetResolver
 {
@@ -67,10 +67,6 @@ public static class CoursePresetResolver
             && entry.Profile != null)
         {
             nextProfile = entry.Profile.Clone().Normalize();
-        }
-        else if (config.Global?.Enabled == true)
-        {
-            nextProfile = (config.Global.Profile ?? new CourseProfile()).Clone().Normalize();
         }
 
         return new ResolvedPreset

@@ -629,6 +629,8 @@ echo "=== 编译并运行 UI 专项测试（A9 双侧状态同步 / A10 图标�
 
 cat > "$D/test_audit_ui.cpp" <<'UIEOF'
 #include <QApplication>
+#include <QElapsedTimer>
+#include <QEventLoop>
 #include <QImage>
 #include <QMetaObject>
 #include <QMouseEvent>
@@ -636,12 +638,14 @@ cat > "$D/test_audit_ui.cpp" <<'UIEOF'
 #include <QPushButton>
 #include <QRectF>
 #include <QSettings>
+#include <QThread>
 #include <QToolButton>
 #include <QVariant>
 
 #include <cstdio>
 
 #include "common/Contracts.h"
+#include "ink/DefaultPreset.h"
 #include "ink/InkInputHandler.h"
 #include "ink/InkStoreImpl.h"
 #include "ink/PenSettingsImpl.h"
@@ -687,6 +691,32 @@ static void arrow(SidebarWidget* bar)
 static void closePanel(SidebarWidget* bar)
 {
     QMetaObject::invokeMethod(bar, "onPanelClosed", Qt::DirectConnection);
+}
+
+// 驱动事件循环一段时间（收起/展开为逐帧过渡，须让节拍跑完再断言终态）
+static void waitTransition(int ms = 340)
+{
+    QElapsedTimer t;
+    t.start();
+    while (t.elapsed() < ms) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        QThread::msleep(5);
+    }
+}
+
+// 驱动事件循环直到两侧栏高都落在展开(326)/收起(56)之间（过渡中途）
+static bool waitMidTransition(SidebarWidget* a, SidebarWidget* b, int timeoutMs = 180)
+{
+    QElapsedTimer t;
+    t.start();
+    while (t.elapsed() < timeoutMs) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+        if (a->height() < 326 && a->height() > 56
+            && b->height() < 326 && b->height() > 56)
+            return true;
+        QThread::msleep(2);
+    }
+    return false;
 }
 
 static void testSidebarSync()
@@ -811,6 +841,11 @@ static void testSidebarCollapse()
 
         click(&left, 5);                                   // 左栏【收起】
         check(state.collapsed(), "A11 左侧点【收起】→ 共享状态=收起");
+        check(left.height() == 326 && right.height() == 326,
+              "A11 收起过渡非瞬跳：点击瞬间两侧仍为展开栏高");
+        check(waitMidTransition(&left, &right),
+              "A11 收起过渡中途：两侧栏高同步落在展开/收起之间");
+        waitTransition();
         check(left.height() == 56 && right.height() == 56,
               "A11 收起后两侧栏高同步收缩为 56（单按钮高）");
 
@@ -826,6 +861,11 @@ static void testSidebarCollapse()
 
         click(&right, 5);                                  // 右栏【展开】
         check(!state.collapsed(), "A11 右侧点【展开】→ 共享状态=展开（双侧联动）");
+        check(left.height() == 56 && right.height() == 56,
+              "A11 展开过渡非瞬跳：点击瞬间两侧仍为收起栏高");
+        check(waitMidTransition(&left, &right),
+              "A11 展开过渡中途：两侧栏高同步落在收起/展开之间");
+        waitTransition();
         check(left.height() == 326 && right.height() == 326,
               "A11 展开后两侧栏高同步复原为 326");
 
@@ -840,6 +880,143 @@ static void testSidebarCollapse()
               "A11 状态不落盘：新实例默认展开（无本地持久化）");
     }
     QSettings().clear();   // 清理，避免影响其它用例与正式应用
+}
+
+// ---------------------------------------------------------------------------
+// A20：批注快捷选色区（点击批注在侧栏批注按钮下方展开 3 个色块）
+//   默认关闭；开启后激活批注 → 栏高平滑增加（326 → 460），三色块从上至下
+//   按配置（默认红/蓝/绿）排列并可点选换色，双侧选中态同步；切走/关闭/收起
+//   均平滑收回，栏高复原；客户区过矮仍按可用高度钳制。
+// ---------------------------------------------------------------------------
+static QVector<QPushButton*> quickButtons(SidebarWidget* bar)
+{
+    QVector<QPushButton*> result;
+    for (QPushButton* b : bar->findChildren<QPushButton*>()) {
+        if (b->objectName().startsWith(QStringLiteral("sidebarQuickColor")))
+            result.append(b);
+    }
+    std::sort(result.begin(), result.end(), [](QPushButton* a, QPushButton* b) {
+        return a->property("quickSlot").toInt() < b->property("quickSlot").toInt();
+    });
+    return result;
+}
+
+static void testQuickColors()
+{
+    PenSettingsImpl::instance()->setPenColor(DefaultPreset::colorFromName(QStringLiteral("red")));
+    SidebarState state;
+    SidebarWidget left(SidebarWidget::Side::Left, &state);
+    SidebarWidget right(SidebarWidget::Side::Right, &state);
+    left.setAvailableHeight(800);
+    right.setAvailableHeight(800);
+    left.show();
+    right.show();
+
+    QWidget* leftBox = left.findChild<QWidget*>(QStringLiteral("sidebarQuickColorBox"));
+    QWidget* rightBox = right.findChild<QWidget*>(QStringLiteral("sidebarQuickColorBox"));
+    check(leftBox != nullptr && rightBox != nullptr, "A20 两侧均创建快捷选色容器");
+    check(!state.quickColorEnabled() && state.quickColors() == QStringList({ "red", "blue", "green" }),
+          "A20 快捷选色默认关闭且默认顺序为红/蓝/绿");
+
+    // 默认关闭：点击批注不展开快捷区
+    click(&left, 2);
+    check(state.activeTool() == SidebarState::Pen, "A20 前置：已激活批注");
+    check(left.height() == 326 && right.height() == 326 && !leftBox->isVisible(),
+          "A20 功能关闭时点击批注不展开快捷区（栏高仍 326）");
+
+    // 开启功能（批注已激活）：两侧平滑展开快捷区，栏高 326 → 460
+    state.applyQuickColors(true, { "red", "blue", "green" });
+    check(left.height() == 326 && right.height() == 326,
+          "A20 开启快捷颜色非瞬跳：点击瞬间栏高仍为 326");
+    waitTransition();
+    check(left.height() == 460 && right.height() == 460,
+          "A20 激活批注且开启功能：两侧栏高平滑增至 460（326+间距6+选区128）");
+    check(leftBox->isVisible() && rightBox->isVisible(), "A20 两侧快捷选色区均已展开");
+
+    auto lb = quickButtons(&left);
+    auto rb = quickButtons(&right);
+    check(lb.size() == 3 && rb.size() == 3, "A20 两侧各有 3 个快捷色块");
+    if (lb.size() == 3) {
+        check(lb[0]->property("quickColorName").toString() == QLatin1String("red")
+                  && lb[1]->property("quickColorName").toString() == QLatin1String("blue")
+                  && lb[2]->property("quickColorName").toString() == QLatin1String("green"),
+              "A20 默认从上至下对应红/蓝/绿");
+        check(lb[0]->y() < lb[1]->y() && lb[1]->y() < lb[2]->y(),
+              "A20 三个色块从上至下纵向排列");
+        check(lb[0]->isChecked() && !lb[1]->isChecked() && !lb[2]->isChecked(),
+              "A20 当前笔色（红）对应色块处于选中态");
+    }
+
+    // 点选第二个色块（蓝）→ 笔色切换，两侧选中态同步
+    if (lb.size() == 3 && rb.size() == 3) {
+        lb[1]->click();
+        check(DefaultPreset::colorName(PenSettingsImpl::instance()->penColor()) == QLatin1String("blue"),
+              "A20 点选蓝色快捷块 → 当前笔色切换为蓝色");
+        check(!lb[0]->isChecked() && lb[1]->isChecked() && !lb[2]->isChecked()
+                  && !rb[0]->isChecked() && rb[1]->isChecked() && !rb[2]->isChecked(),
+              "A20 换色后两侧快捷块选中态同步更新");
+    }
+
+    // 自定义三色（绿/黄/黑）
+    state.applyQuickColors(true, { "green", "yellow", "black" });
+    waitTransition(60);
+    lb = quickButtons(&left);
+    check(lb.size() == 3
+              && lb[0]->property("quickColorName").toString() == QLatin1String("green")
+              && lb[1]->property("quickColorName").toString() == QLatin1String("yellow")
+              && lb[2]->property("quickColorName").toString() == QLatin1String("black"),
+          "A20 配置调整后快捷三色按新顺序重排（绿/黄/黑）");
+    if (lb.size() == 3 && lb[0]->isChecked()) {
+        lb[0]->click();
+        check(DefaultPreset::colorName(PenSettingsImpl::instance()->penColor()) == QLatin1String("green"),
+              "A20 新配色点选绿色快捷块 → 笔色切换为绿色");
+    }
+
+    // 客户区过矮：快速选区展开状态仍按可用高度钳制
+    left.setAvailableHeight(400);
+    right.setAvailableHeight(400);
+    check(left.height() == 400 && right.height() == 400,
+          "A20 展开态栏高按客户区钳制（400<460 → 400）");
+    left.setAvailableHeight(800);
+    right.setAvailableHeight(800);
+    check(left.height() == 460 && right.height() == 460,
+          "A20 客户区恢复后栏高回到 460");
+
+    // 取消批注（再点一次）：快捷区平滑收起，栏高回 326
+    click(&right, 2);
+    check(left.height() == 460 && right.height() == 460,
+          "A20 取消批注非瞬跳：点击瞬间栏高仍为 460");
+    waitTransition();
+    check(left.height() == 326 && right.height() == 326 && !leftBox->isVisible(),
+          "A20 取消批注后快捷区收起、栏高回 326");
+
+    // 收起/展开与快捷区叠加：栏高分别 56 / 460
+    click(&left, 2);   // 重新激活批注
+    waitTransition();
+    check(left.height() == 460 && right.height() == 460, "A20 重新激活批注后快捷区再次展开");
+    click(&left, 5);   // 收起侧栏
+    waitTransition();
+    check(left.height() == 56 && right.height() == 56 && !leftBox->isVisible(),
+          "A20 快捷区展开时收起侧栏 → 收拢为 56 且快捷区隐藏");
+    click(&right, 5);  // 展开侧栏
+    waitTransition();
+    check(left.height() == 460 && right.height() == 460 && leftBox->isVisible(),
+          "A20 展开侧栏且批注仍激活 → 完整展开到 460（含快捷区）");
+
+    // 关闭功能（批注仍激活）：快捷区平滑收起
+    state.applyQuickColors(false, { "red", "blue", "green" });
+    waitTransition();
+    check(left.height() == 326 && right.height() == 326 && !leftBox->isVisible(),
+          "A20 关闭快捷颜色功能后选区收起、栏高回 326");
+
+    // reset 复位为默认：关闭 + 红/蓝/绿
+    state.applyQuickColors(true, { "black", "yellow", "white" });
+    waitTransition();
+    state.reset();
+    check(!state.quickColorEnabled()
+              && state.quickColors() == QStringList({ "red", "blue", "green" }),
+          "A20 退出放映 reset() 后快捷颜色复位为关闭 + 红/蓝/绿");
+    PenSettingsImpl::instance()->setPenColor(DefaultPreset::colorFromName(QStringLiteral("red")));
 }
 
 // ---------------------------------------------------------------------------
@@ -903,6 +1080,7 @@ static void testSidebarDrag()
     left.show();
 
     click(&left, 5);   // 收起：只剩「展开」按钮
+    waitTransition();  // 等收拢过渡播完再测拖动
     check(state.collapsed(), "A13 已进入收起态");
     QToolButton* toggle = toggleButton(&left);
     check(toggle != nullptr, "A13 收起态存在「展开」按钮（可作拖动把手）");
@@ -940,6 +1118,7 @@ static void testSidebarDrag()
                   Qt::LeftButton, Qt::NoButton);
     }
     check(!state.collapsed(), "A13 拖动后轻点「展开」仍正常触发（未被拖动逻辑吞掉）");
+    waitTransition();  // 等展开过渡播完
 
     // —— 展开态普通按钮同样可拖，且不得误激活工具 ——
     // 展开后栏高由 56 变 326：先摆回合法位置（真实应用由
@@ -1259,6 +1438,7 @@ int main(int argc, char** argv)
     QSettings().clear();
     testSidebarSync();
     testSidebarCollapse();
+    testQuickColors();
     testSidebarDrag();
     testIconBounds();
     testToolSwitchEndsStroke();

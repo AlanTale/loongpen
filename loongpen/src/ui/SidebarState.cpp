@@ -3,6 +3,7 @@
 // ============================================================================
 
 #include "ui/SidebarState.h"
+#include "ink/DefaultPreset.h"
 #include "common/DebugLog.h"
 
 namespace lp {
@@ -101,13 +102,42 @@ void SidebarState::reset()
     m_collapsed = false;
     m_barCenterRatio = 0.5;
 
+    // 快捷选色属于会话预设：复位到出厂默认（关闭 + 红/蓝/绿）
+    const QStringList defaultQuick = DefaultPreset::defaultQuickColors();
+    const bool quickChanged = m_quickColorEnabled || m_quickColors != defaultQuick;
+    m_quickColorEnabled = false;
+    m_quickColors = defaultQuick;
+
     // 收起态影响按钮显隐/图标/栏高，属视觉状态：与工具态一样走 changed
     // （SidebarWidget 的 applyState 内会重算收起视觉；纯 collapsedChanged
     // 只通知 AppController 重排布局，不刷新侧栏内容）
-    if (toolChanged || collapseChanged)
+    if (toolChanged || collapseChanged || quickChanged)
         emit changed();
     if (collapseChanged)
         emit collapsedChanged();
+}
+
+void SidebarState::applyQuickColors(bool enabled, const QStringList& colors)
+{
+    const QStringList defaults = DefaultPreset::defaultQuickColors();
+    QStringList normalized;
+    for (int i = 0; i < 3; ++i) {
+        QString candidate = i < colors.size() ? colors.at(i).trimmed().toLower()
+                                              : QString();
+        if (!DefaultPreset::isPaletteColor(candidate))
+            candidate = defaults.at(i);
+        normalized.append(candidate);
+    }
+    if (m_quickColorEnabled == enabled && m_quickColors == normalized)
+        return;
+    m_quickColorEnabled = enabled;
+    m_quickColors = normalized;
+    LP_DEBUG("UI", "侧栏快捷颜色：enabled=%d colors=%s,%s,%s",
+             m_quickColorEnabled ? 1 : 0,
+             normalized.at(0).toUtf8().constData(),
+             normalized.at(1).toUtf8().constData(),
+             normalized.at(2).toUtf8().constData());
+    emit changed();
 }
 
 void SidebarState::applyPreset(bool collapsed, Tool tool)

@@ -4,8 +4,6 @@
 
 #include "ui/AboutPage.h"
 
-#include "ink/PenSettingsImpl.h"
-
 #include <QCoreApplication>
 #include <QFontMetrics>
 #include <QFrame>
@@ -106,15 +104,11 @@ AboutPage::AboutPage(const UpdateHooks& hooks, QWidget* parent)
     auto* infoLayout = new QVBoxLayout(infoCard);
     infoLayout->setContentsMargins(16, 16, 16, 16);
     infoLayout->setSpacing(12);
-    // 标题行右侧：「硬笔/软笔」切换 + 「重置」（重置与下方按钮右对齐）
+    // 标题行右侧：「重置」（重置与下方按钮右对齐）
     auto* infoHead = new QHBoxLayout;
     infoHead->setSpacing(8);
     infoHead->addWidget(makeLabel(QStringLiteral("版本信息"), "cardTitle"));
     infoHead->addStretch();
-    m_penKindButton = new QPushButton;
-    m_penKindButton->setObjectName(QStringLiteral("aboutPenKindButton"));
-    m_penKindButton->setToolTip(QStringLiteral("切换放映时默认批注笔型（立即生效并记住）"));
-    infoHead->addWidget(m_penKindButton);
     m_resetButton = new QPushButton(QStringLiteral("重置"));
     m_resetButton->setObjectName(QStringLiteral("aboutResetButton"));
     infoHead->addWidget(m_resetButton);
@@ -214,18 +208,6 @@ AboutPage::AboutPage(const UpdateHooks& hooks, QWidget* parent)
         if (m_hooks.toggleEnabled)
             m_hooks.toggleEnabled();
     });
-    // 默认笔型切换：点击即在硬笔/软笔之间切换，写入 pen.ini 立即生效并持久化
-    connect(m_penKindButton, &QPushButton::clicked, this, [this]() {
-        auto* settings = PenSettingsImpl::instance();
-        settings->setPenKind(settings->penKind() == PenKind::Hard ? PenKind::Soft
-                                                                  : PenKind::Hard);
-        updatePenKindButton();
-    });
-    // 放映中从画笔面板改笔型时，本页按钮文案保持同步
-    connect(PenSettingsImpl::instance(), &PenSettingsImpl::penKindChanged, this,
-            [this](PenKind) { updatePenKindButton(); });
-    updatePenKindButton();
-
     connect(m_resetButton, &QPushButton::clicked, this, [this]() {
         if (!m_hooks.reset)
             return;
@@ -235,7 +217,7 @@ AboutPage::AboutPage(const UpdateHooks& hooks, QWidget* parent)
         box.setWindowTitle(QStringLiteral("重置"));
         box.setText(QStringLiteral("将软件恢复到初始状态？"));
         box.setInformativeText(QStringLiteral(
-            "将清除自动更新设置与已下载的更新包，重新安装 WPS 加载项，"
+            "将清除自动更新设置、全局默认批注预设与已下载的更新包，重新安装 WPS 加载项，"
             "并把服务开关恢复为开启。"));
         QPushButton* confirm =
             box.addButton(QStringLiteral("重置"), QMessageBox::AcceptRole);
@@ -266,16 +248,6 @@ AboutPage::AboutPage(const UpdateHooks& hooks, QWidget* parent)
     layout->addStretch();
     scroll->setWidget(content);
     root->addWidget(scroll);
-}
-
-// 按钮显示"点击后将切换到的笔型"：当前软笔时显示「硬笔」，当前硬笔时显示「软笔」
-void AboutPage::updatePenKindButton()
-{
-    if (!m_penKindButton)
-        return;
-    const PenKind kind = PenSettingsImpl::instance()->penKind();
-    m_penKindButton->setText(kind == PenKind::Hard ? QStringLiteral("软笔")
-                                                   : QStringLiteral("硬笔"));
 }
 
 void AboutPage::setUpdateView(const UpdateView& view)

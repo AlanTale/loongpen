@@ -21,22 +21,21 @@ namespace Loongpen.ClassIsland.CourseCollab.Views.SettingsPages;
 
 /// <summary>
 /// 课程批注协作设置页：主从双栏布局。
-/// 顶部展示协作总开关、生效时机提示与状态条（当前课程、待用默认预设、下发通道、最近下发）；
-/// 左侧为固定“全局默认”、搜索框、当前档案科目列表、孤立配置分组与统计；
-/// 右侧编辑选中对象（全局默认或某门课程独立配置）的批注预设，支持复制到其他课程、恢复全局默认与实时笔迹预览。
+/// 顶部展示协作总开关、生效时机提示与状态条（当前课程、待用课程预设、下发通道、最近下发）；
+/// 左侧为搜索框、当前档案科目列表、孤立配置分组与统计；
+/// 右侧编辑选中课程的独立批注预设，支持复制到其他课程、恢复默认参数与实时笔迹预览。
+/// 全局默认预设由 loongpen 自带设置页维护，未启用独立配置的课程由 loongpen 本地默认兜底。
 /// </summary>
 [SettingsPageInfo("loongpen.coursecollab.settings", "课程批注协作", SettingsPageCategory.External)]
 [HidePageTitle]
 public partial class CourseCollabSettingsPage : SettingsPageBase
 {
-    private const string GlobalKey = "__global__";
-
     private CourseProfileStore? _store;
     private ICourseStateService? _stateService;
     private CollabPublisher? _publisher;
     private ICurrentSubjectProvider? _provider;
 
-    private string _selectedKey = GlobalKey;
+    private string _selectedKey = "";
     private string _searchQuery = "";
     private string _renderedCurrentKey = "";
     private bool _updatingUi;
@@ -50,6 +49,7 @@ public partial class CourseCollabSettingsPage : SettingsPageBase
 
     private DispatcherTimer? _refreshTimer;
     private readonly List<(Button Button, string Color)> _swatchButtons = new();
+    private readonly List<(Button Button, int Slot, string Color)> _quickColorSwatchButtons = new();
     private readonly List<(CheckBox Box, string Key, string Name)> _copyOptions = new();
     private string? _copySourceKey;
 
@@ -63,6 +63,8 @@ public partial class CourseCollabSettingsPage : SettingsPageBase
         _swatchButtons.Add((SwatchYellow, "yellow"));
         _swatchButtons.Add((SwatchGreen, "green"));
         _swatchButtons.Add((SwatchBlue, "blue"));
+
+        BuildQuickColorRows();
 
         // 捕获 Esc 以关闭页内复制弹窗（隧道阶段确保焦点在任意子控件内也能响应）
         AddHandler(KeyDownEvent, OnPageKeyDown, RoutingStrategies.Tunnel);
@@ -381,7 +383,6 @@ public partial class CourseCollabSettingsPage : SettingsPageBase
 
     private sealed class EditTarget
     {
-        public bool IsGlobal { get; init; }
         public string Key { get; init; } = "";
         public string DisplayName { get; init; } = "";
         public string Subtitle { get; init; } = "";
@@ -410,9 +411,6 @@ public partial class CourseCollabSettingsPage : SettingsPageBase
 
     private static void EnsureConfigShapeCore(CourseProfilesConfig cfg)
     {
-        cfg.Global ??= new GlobalProfileSettings();
-        cfg.Global.Profile ??= new CourseProfile();
-        cfg.Global.Profile.Normalize();
         cfg.Courses ??= new Dictionary<string, CourseProfileEntry>();
     }
 
@@ -485,6 +483,47 @@ public partial class CourseCollabSettingsPage : SettingsPageBase
     private static string ProfileSummary(CourseProfile profile)
     {
         return $"{(profile.Collapsed ? "收起" : "展开")} · {ModeLabel(profile.Mode)} · {KindLabel(profile.PenKind)} {profile.PenWidth}px";
+    }
+
+    /// <summary>
+    /// 构建快捷颜色三行色板：每行 6 个色块（上/中/下 × 六色调色板），
+    /// 点击经 OnQuickColorSwatchClick 修改当前课程的 QuickColors 对应槽位。
+    /// </summary>
+    private void BuildQuickColorRows()
+    {
+        QuickColorRowsPanel.Children.Clear();
+        _quickColorSwatchButtons.Clear();
+        string[] slotLabels = { "上", "中", "下" };
+        for (var slot = 0; slot < CourseProfile.QuickColorSlotCount; slot++)
+        {
+            var row = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8
+            };
+            row.Children.Add(new TextBlock
+            {
+                Text = slotLabels[slot],
+                Width = 18,
+                FontSize = 12,
+                Opacity = 0.7,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            foreach (var color in CourseProfile.PenColors)
+            {
+                var button = new Button
+                {
+                    Background = new SolidColorBrush(Color.Parse(CourseProfile.ResolveColorHex(color))),
+                    Tag = color
+                };
+                button.Classes.Add("Swatch");
+                ToolTip.SetTip(button, $"快捷颜色 {slotLabels[slot]}：{ColorLabel(color)}");
+                button.Click += OnQuickColorSwatchClick;
+                _quickColorSwatchButtons.Add((button, slot, color));
+                row.Children.Add(button);
+            }
+            QuickColorRowsPanel.Children.Add(row);
+        }
     }
 
     private List<SubjectRow> ReadSubjects(out HashSet<string> subjectKeys)
@@ -579,12 +618,32 @@ public partial class CourseCollabSettingsPage : SettingsPageBase
 
     private void ValidateSelection(List<SubjectRow> subjectRows, List<OrphanRow> orphans)
     {
-        if (_selectedKey == GlobalKey) return;
-        var exists = subjectRows.Any(r => string.Equals(r.Key, _selectedKey, StringComparison.Ordinal))
-            || orphans.Any(o => string.Equals(o.Key, _selectedKey, StringComparison.Ordinal));
-        if (!exists)
+        bool Contains(string key) =>
+            subjectRows.Any(r => string.Equals(r.Key, key, StringComparison.Ordinal))
+            || orphans.Any(o => string.Equals(o.Key, key, StringComparison.Ordinal));
+
+        if (!string.IsNullOrEmpty(_selectedKey) && Contains(_selectedKey))
         {
-            _selectedKey = GlobalKey;
+            return;
+        }
+
+        // 默认优先选中当前课程，其次第一门科目，再次第一条孤立配置；都没有则保持未选择
+        var currentKey = CurrentCourseKey();
+        if (!string.IsNullOrEmpty(currentKey) && Contains(currentKey))
+        {
+            _selectedKey = currentKey;
+        }
+        else if (subjectRows.Count > 0)
+        {
+            _selectedKey = subjectRows[0].Key;
+        }
+        else if (orphans.Count > 0)
+        {
+            _selectedKey = orphans[0].Key;
+        }
+        else
+        {
+            _selectedKey = "";
         }
     }
 
@@ -700,24 +759,6 @@ public partial class CourseCollabSettingsPage : SettingsPageBase
         var query = (_searchQuery ?? "").Trim();
         var matched = 0;
 
-        // 固定项：全局默认
-        var globalSub = cfg.Global.Enabled
-            ? ProfileSummary(cfg.Global.Profile)
-            : "未启用 · 保持 loongpen 默认";
-        var globalButton = BuildCourseRowButton(
-            "全局默认",
-            "全",
-            globalSub,
-            selected: _selectedKey == GlobalKey,
-            isCurrent: false,
-            tag: GlobalKey);
-        globalButton.Click += OnCourseRowClick;
-        CourseListPanel.Children.Add(globalButton);
-
-        var separator = new Border();
-        separator.Classes.Add("ListSeparator");
-        CourseListPanel.Children.Add(separator);
-
         if (subjectRows.Count == 0 && query.Length == 0)
         {
             AddEmptyHint("当前课表档案暂无科目");
@@ -734,8 +775,9 @@ public partial class CourseCollabSettingsPage : SettingsPageBase
 
             cfg.Courses.TryGetValue(row.Key, out var entry);
             var enabled = entry != null && entry.Enabled && entry.Profile != null;
-            var profile = enabled ? entry!.Profile! : cfg.Global.Profile;
-            var sub = enabled ? $"已独立配置 · {ProfileSummary(profile)}" : "继承全局默认";
+            var sub = enabled
+                ? $"已独立配置 · {ProfileSummary(entry!.Profile!)}"
+                : "使用 loongpen 全局默认";
 
             var button = BuildCourseRowButton(
                 row.Name,
@@ -772,7 +814,7 @@ public partial class CourseCollabSettingsPage : SettingsPageBase
                 matched++;
                 var sub = orphan.Enabled && orphan.Profile != null
                     ? $"已独立配置 · {ProfileSummary(orphan.Profile)}"
-                    : "继承全局默认";
+                    : "使用 loongpen 全局默认";
 
                 var rowGrid = new Grid
                 {
@@ -810,7 +852,7 @@ public partial class CourseCollabSettingsPage : SettingsPageBase
         var enabledCount = 0;
         foreach (var entry in cfg.Courses.Values)
         {
-            if (entry != null && entry.Enabled) enabledCount++;
+            if (entry != null && entry.Enabled && entry.Profile != null) enabledCount++;
         }
         CourseStatsText.Text = $"共 {subjectRows.Count} 门课程 · {enabledCount} 门已独立配置";
     }
@@ -913,7 +955,7 @@ public partial class CourseCollabSettingsPage : SettingsPageBase
 
         if (string.Equals(_selectedKey, key, StringComparison.Ordinal))
         {
-            _selectedKey = GlobalKey;
+            _selectedKey = "";
         }
 
         MarkPendingSave();
@@ -942,29 +984,16 @@ public partial class CourseCollabSettingsPage : SettingsPageBase
         var cfg = _store.Config;
         EnsureConfigShape(cfg);
 
-        if (_selectedKey == GlobalKey)
-        {
-            return new EditTarget
-            {
-                IsGlobal = true,
-                Key = GlobalKey,
-                DisplayName = "全局默认",
-                Subtitle = "对未单独配置或未启用独立配置的课程生效",
-                Profile = cfg.Global.Profile,
-                Editable = true,
-                IsCurrent = false,
-                IsOrphan = false
-            };
-        }
+        var key = _selectedKey;
+        if (string.IsNullOrEmpty(key)) return null;
 
         var subjectRows = ReadSubjects(out var subjectKeys);
-        var key = _selectedKey;
         var isOrphan = !subjectKeys.Contains(key);
         cfg.Courses.TryGetValue(key, out var entry);
         if (entry == null && isOrphan)
         {
-            _selectedKey = GlobalKey;
-            return ResolveTarget();
+            _selectedKey = "";
+            return null;
         }
 
         var subjectName = subjectRows.FirstOrDefault(r => string.Equals(r.Key, key, StringComparison.Ordinal))?.Name;
@@ -974,16 +1003,17 @@ public partial class CourseCollabSettingsPage : SettingsPageBase
         }
 
         var independentOn = entry != null && entry.Enabled && entry.Profile != null;
-        var profile = independentOn ? entry!.Profile! : cfg.Global.Profile;
+        var profile = independentOn ? entry!.Profile! : new CourseProfile();
         var currentKey = CurrentCourseKey();
         var isCurrent = currentKey.Length > 0 && string.Equals(currentKey, key, StringComparison.Ordinal);
 
         return new EditTarget
         {
-            IsGlobal = false,
             Key = key,
             DisplayName = subjectName!,
-            Subtitle = isOrphan ? "未在当前档案中" : (independentOn ? "独立配置已启用" : "继承全局默认"),
+            Subtitle = isOrphan
+                ? "未在当前档案中"
+                : (independentOn ? "独立配置已启用" : "使用 loongpen 全局默认预设"),
             Profile = profile,
             Entry = entry,
             Editable = independentOn,
@@ -999,40 +1029,55 @@ public partial class CourseCollabSettingsPage : SettingsPageBase
         EnsureConfigShape(cfg);
 
         var target = ResolveTarget();
-        if (target == null) return;
-
         _updatingUi = true;
         try
         {
+            if (target == null)
+            {
+                FormAvatarText.Text = "课";
+                FormTitleText.Text = "未选择课程";
+                FormCurrentBadge.IsVisible = false;
+                FormSubtitleText.Text = "请在左侧选择一门课程进行配置";
+                CopyButton.IsVisible = true;
+                CopyButton.IsEnabled = false;
+                ResetButton.IsVisible = true;
+                ResetButton.IsEnabled = false;
+                IndependentLabel.Text = "启用独立配置";
+                IndependentHint.Text = "关闭后使用 loongpen 设置中的全局默认预设";
+                IndependentSwitch.IsChecked = false;
+                IndependentSwitch.IsEnabled = false;
+                InheritNote.IsVisible = false;
+                FormBody.IsEnabled = false;
+                QuickColorSwitch.IsEnabled = false;
+                QuickColorSwitch.IsChecked = false;
+                QuickColorBody.IsEnabled = false;
+                PreviewCanvas.Children.Clear();
+                EraserPreviewCircle.IsVisible = false;
+                PreviewMetaText.Text = "—";
+                EraserPreviewLabel.Text = "";
+                return;
+            }
+
             // 标题区
-            FormAvatarText.Text = target.IsGlobal ? "全" : MakeInitial(target.DisplayName);
+            FormAvatarText.Text = MakeInitial(target.DisplayName);
             FormTitleText.Text = target.DisplayName;
             FormCurrentBadge.IsVisible = target.IsCurrent;
             FormSubtitleText.Text = target.Subtitle;
 
             CopyButton.IsVisible = true;
-            CopyButton.IsEnabled = target.IsGlobal || target.Editable;
-            ResetButton.IsVisible = !target.IsGlobal;
-            ResetButton.IsEnabled = !target.IsGlobal && target.Editable;
+            CopyButton.IsEnabled = target.Editable;
+            ResetButton.IsVisible = true;
+            ResetButton.IsEnabled = target.Editable;
 
-            // 独立配置 / 全局生效开关
-            if (target.IsGlobal)
-            {
-                IndependentLabel.Text = "对未配置课程生效";
-                IndependentHint.Text = "关闭后这些课程保持 loongpen 原有默认行为";
-                IndependentSwitch.IsChecked = cfg.Global.Enabled;
-            }
-            else
-            {
-                IndependentLabel.Text = "启用独立配置";
-                IndependentHint.Text = "关闭后继承全局默认预设";
-                IndependentSwitch.IsChecked = target.Entry?.Enabled == true && target.Entry.Profile != null;
-            }
+            // 独立配置开关
+            IndependentLabel.Text = "启用独立配置";
+            IndependentHint.Text = "关闭后使用 loongpen 设置中的全局默认预设";
+            IndependentSwitch.IsChecked = target.Entry?.Enabled == true && target.Entry.Profile != null;
             IndependentSwitch.IsEnabled = true;
 
-            // 只读继承态与可编辑态
-            InheritNote.IsVisible = !target.IsGlobal && !target.Editable;
-            FormBody.IsEnabled = target.IsGlobal || target.Editable;
+            // 只读默认态与可编辑态
+            InheritNote.IsVisible = !target.Editable;
+            FormBody.IsEnabled = target.Editable;
 
             var profile = target.Profile;
             lock (_store!.SyncRoot)
@@ -1072,6 +1117,18 @@ public partial class CourseCollabSettingsPage : SettingsPageBase
             SetSelected(Eraser32Button, profile.EraserSize == 32);
             SetSelected(Eraser64Button, profile.EraserSize == 64);
             SetSelected(Eraser128Button, profile.EraserSize == 128);
+
+            // 快捷颜色（批注按钮下方展开的 3 个色块）
+            QuickColorSwitch.IsEnabled = true;
+            QuickColorSwitch.IsChecked = profile.QuickColorEnabled;
+            QuickColorBody.IsEnabled = profile.QuickColorEnabled;
+            foreach (var (button, slot, color) in _quickColorSwatchButtons)
+            {
+                var slotColor = slot < profile.QuickColors.Count
+                    ? profile.QuickColors[slot]
+                    : CourseProfile.DefaultQuickColors[slot];
+                SetSelected(button, string.Equals(slotColor, color, StringComparison.Ordinal));
+            }
 
             // 预览
             UpdatePreview(target, profile);
@@ -1150,8 +1207,7 @@ public partial class CourseCollabSettingsPage : SettingsPageBase
         EraserPreviewCircle.IsVisible = true;
         EraserPreviewLabel.Text = $"橡皮 {profile.EraserSize} px 预览圈";
 
-        var owner = target.IsGlobal ? "全局默认" : target.DisplayName;
-        PreviewMetaText.Text = $"{owner} · {KindLabel(profile.PenKind)} {profile.PenWidth}px · {ColorLabel(profile.PenColor)} · 橡皮 {profile.EraserSize}px";
+        PreviewMetaText.Text = $"{target.DisplayName} · {KindLabel(profile.PenKind)} {profile.PenWidth}px · {ColorLabel(profile.PenColor)} · 橡皮 {profile.EraserSize}px";
     }
 
     // ────────────────────────────── 参数与开关交互 ──────────────────────────────
@@ -1215,40 +1271,33 @@ public partial class CourseCollabSettingsPage : SettingsPageBase
 
         var cfg = _store.Config;
         var isOn = IndependentSwitch.IsChecked == true;
+        if (string.IsNullOrEmpty(_selectedKey)) return;
         lock (_store.SyncRoot)
         {
             EnsureConfigShape(cfg);
 
-            if (_selectedKey == GlobalKey)
+            var key = _selectedKey;
+            var subjectRows = ReadSubjects(out _);
+            var subjectKeys = new HashSet<string>(subjectRows.Select(r => r.Key), StringComparer.Ordinal);
+            var orphans = ReadOrphans(subjectKeys);
+
+            var subjectName = subjectRows.FirstOrDefault(r => string.Equals(r.Key, key, StringComparison.Ordinal))?.Name
+                ?? orphans.FirstOrDefault(o => string.Equals(o.Key, key, StringComparison.Ordinal))?.Name
+                ?? (cfg.Courses.TryGetValue(key, out var existingEntry) && existingEntry != null
+                    ? EntryDisplayName(key, existingEntry)
+                    : key);
+
+            cfg.Courses.TryGetValue(key, out var entry);
+            var currentlyOn = entry != null && entry.Enabled && entry.Profile != null;
+            if (currentlyOn == isOn) return;
+
+            if (isOn)
             {
-                if (cfg.Global.Enabled == isOn) return;
-                cfg.Global.Enabled = isOn;
+                CourseProfileOperations.EnableIndependent(cfg, key, subjectName);
             }
             else
             {
-                var key = _selectedKey;
-                var subjectRows = ReadSubjects(out _);
-                var subjectKeys = new HashSet<string>(subjectRows.Select(r => r.Key), StringComparer.Ordinal);
-                var orphans = ReadOrphans(subjectKeys);
-
-                var subjectName = subjectRows.FirstOrDefault(r => string.Equals(r.Key, key, StringComparison.Ordinal))?.Name
-                    ?? orphans.FirstOrDefault(o => string.Equals(o.Key, key, StringComparison.Ordinal))?.Name
-                    ?? (cfg.Courses.TryGetValue(key, out var existingEntry) && existingEntry != null
-                        ? EntryDisplayName(key, existingEntry)
-                        : key);
-
-                cfg.Courses.TryGetValue(key, out var entry);
-                var currentlyOn = entry != null && entry.Enabled && entry.Profile != null;
-                if (currentlyOn == isOn) return;
-
-                if (isOn)
-                {
-                    CourseProfileOperations.EnableIndependent(cfg, key, subjectName);
-                }
-                else
-                {
-                    CourseProfileOperations.DisableIndependent(cfg, key);
-                }
+                CourseProfileOperations.DisableIndependent(cfg, key);
             }
         }
 
@@ -1279,6 +1328,34 @@ public partial class CourseCollabSettingsPage : SettingsPageBase
     {
         var color = (sender as Control)?.Tag as string ?? "red";
         ApplyProfileEdit(profile => profile.PenColor = color);
+    }
+
+    private void OnQuickColorSwitchChanged(object? sender, RoutedEventArgs e)
+    {
+        if (_updatingUi || _store == null) return;
+        var isOn = QuickColorSwitch.IsChecked == true;
+        ApplyProfileEdit(profile => profile.QuickColorEnabled = isOn);
+    }
+
+    private void OnQuickColorSwatchClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button) return;
+        foreach (var entry in _quickColorSwatchButtons)
+        {
+            if (!ReferenceEquals(entry.Button, button)) continue;
+            var slot = entry.Slot;
+            var color = entry.Color;
+            ApplyProfileEdit(profile =>
+            {
+                profile.QuickColors ??= new List<string>(CourseProfile.DefaultQuickColors);
+                while (profile.QuickColors.Count < CourseProfile.QuickColorSlotCount)
+                {
+                    profile.QuickColors.Add(CourseProfile.DefaultQuickColors[profile.QuickColors.Count]);
+                }
+                profile.QuickColors[slot] = color;
+            });
+            return;
+        }
     }
 
     private void OnEraserClick(object? sender, RoutedEventArgs e)
@@ -1321,16 +1398,16 @@ public partial class CourseCollabSettingsPage : SettingsPageBase
     private void OnResetClick(object? sender, RoutedEventArgs e)
     {
         if (_updatingUi || _store == null) return;
-        if (_selectedKey == GlobalKey) return;
+        if (string.IsNullOrEmpty(_selectedKey)) return;
 
         var target = ResolveTarget();
-        if (target == null || target.IsGlobal || !target.Editable) return;
+        if (target == null || !target.Editable) return;
 
         var cfg = _store.Config;
         lock (_store.SyncRoot)
         {
             EnsureConfigShape(cfg);
-            CourseProfileOperations.ResetToGlobal(cfg, _selectedKey);
+            CourseProfileOperations.ResetToDefaults(cfg, _selectedKey);
         }
 
         MarkPendingSave();
@@ -1357,13 +1434,10 @@ public partial class CourseCollabSettingsPage : SettingsPageBase
     {
         if (_store == null) return;
         var target = ResolveTarget();
-        if (target == null) return;
-        if (!target.IsGlobal && !target.Editable) return;
+        if (target == null || !target.Editable) return;
 
-        _copySourceKey = target.IsGlobal ? GlobalKey : _selectedKey;
-        CopyModalDescText.Text = target.IsGlobal
-            ? "将「全局默认」的当前参数复制到以下课程，并启用这些课程的独立配置。"
-            : $"将「{target.DisplayName}」的当前参数复制到以下课程，并启用这些课程的独立配置。";
+        _copySourceKey = _selectedKey;
+        CopyModalDescText.Text = $"将「{target.DisplayName}」的当前参数复制到以下课程，并启用这些课程的独立配置。";
         CopyErrorText.IsVisible = false;
         CopyListPanel.Children.Clear();
         _copyOptions.Clear();
@@ -1380,7 +1454,7 @@ public partial class CourseCollabSettingsPage : SettingsPageBase
             var hasIndependent = entry != null && entry.Enabled && entry.Profile != null;
             var statusText = hasIndependent
                 ? "已独立配置 · 将覆盖已有的独立配置"
-                : "当前继承全局默认 · 复制后将启用独立配置";
+                : "当前使用 loongpen 全局默认 · 复制后将启用独立配置";
 
             var content = new StackPanel { Spacing = 2 };
             content.Children.Add(new TextBlock { Text = row.Name, FontWeight = FontWeight.SemiBold });
@@ -1464,15 +1538,11 @@ public partial class CourseCollabSettingsPage : SettingsPageBase
             EnsureConfigShape(cfg);
 
             CourseProfile source;
-            if (string.Equals(_copySourceKey, GlobalKey, StringComparison.Ordinal))
-            {
-                source = cfg.Global.Profile.Clone();
-            }
-            else if (!string.IsNullOrEmpty(_copySourceKey)
-                     && cfg.Courses.TryGetValue(_copySourceKey!, out var sourceEntry)
-                     && sourceEntry != null
-                     && sourceEntry.Enabled
-                     && sourceEntry.Profile != null)
+            if (!string.IsNullOrEmpty(_copySourceKey)
+                && cfg.Courses.TryGetValue(_copySourceKey!, out var sourceEntry)
+                && sourceEntry != null
+                && sourceEntry.Enabled
+                && sourceEntry.Profile != null)
             {
                 source = sourceEntry.Profile.Clone();
             }
@@ -1635,7 +1705,7 @@ public partial class CourseCollabSettingsPage : SettingsPageBase
         if (profile == null)
         {
             StatusPresetText.Text = "保持 loongpen 默认";
-            StatusPresetSubText.Text = "未启用有效预设";
+            StatusPresetSubText.Text = "由 loongpen 全局默认预设决定";
             return;
         }
 

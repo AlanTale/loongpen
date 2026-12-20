@@ -206,7 +206,12 @@ public class CollabPublisherTests
         using var temp = new TempDir();
         var socketPath = temp.Combine("sock.sock");
         using var store = new CourseProfileStore(temp.Combine("config"));
-        store.Config.Global.Profile.PenWidth = 6;
+        store.Config.Courses["n:数学"] = new CourseProfileEntry
+        {
+            SubjectName = "数学",
+            Enabled = true,
+            Profile = new CourseProfile { Mode = "pen", PenWidth = 6, PenColor = "red" }
+        };
         var state = new FakeCourseStateService();
         state.SetSilent(ClassSnapshot("n:数学", "数学"));
         using var publisher = new CollabPublisher(
@@ -259,8 +264,8 @@ public class CollabPublisherTests
         Assert.Equal("breaking", second.State);
         Assert.Equal("", second.CourseKey);
         Assert.Equal("", second.CourseName);
-        Assert.True(second.HasNextProfile);
-        Assert.Equal(6, second.PenWidth);
+        // 非上课状态不下发预设，由 loongpen 本地全局默认预设兜底
+        Assert.False(second.HasNextProfile);
     }
 
     [Fact]
@@ -350,6 +355,12 @@ public class CollabPublisherTests
         var socketPath = temp.Combine("s.sock");
         using var server = new TestUnixSocketServer(socketPath);
         using var store = new CourseProfileStore(temp.Combine("config"));
+        store.Config.Courses["n:long"] = new CourseProfileEntry
+        {
+            SubjectName = "长课程",
+            Enabled = true,
+            Profile = new CourseProfile { Mode = "pen", PenWidth = 5 }
+        };
         var state = new FakeCourseStateService();
         var longName = new string('长', 6000);
         state.SetSilent(ClassSnapshot("n:long", longName));

@@ -4,6 +4,7 @@
 
 #include "collab/CollabProtocol.h"
 
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
@@ -45,7 +46,12 @@ bool isOneOf(const QString& value, std::initializer_list<const char*> allowed)
     return false;
 }
 
-// 解析 nextProfile 对象（必须包含六个字段，未知字段忽略）；
+bool isPaletteColor(const QString& value)
+{
+    return isOneOf(value, { "black", "white", "red", "yellow", "green", "blue" });
+}
+
+// 解析 nextProfile 对象（六个必填字段 + 两个快捷颜色可选字段，未知字段忽略）；
 // 失败返回 false 并通过 reason 给出原因；成功填充 out。
 bool parseNextProfile(const QJsonObject& o, CollabPreset& out, QString* reason)
 {
@@ -102,7 +108,7 @@ bool parseNextProfile(const QJsonObject& o, CollabPreset& out, QString* reason)
     if (!colorV.isString())
         return failWith(reason, QStringLiteral("nextProfile.penColor 必须为字符串"));
     const QString color = colorV.toString();
-    if (!isOneOf(color, { "black", "white", "red", "yellow", "green", "blue" }))
+    if (!isPaletteColor(color))
         return failWith(reason,
                         QStringLiteral("nextProfile.penColor 非法取值：%1").arg(color));
 
@@ -121,12 +127,50 @@ bool parseNextProfile(const QJsonObject& o, CollabPreset& out, QString* reason)
                         QStringLiteral("nextProfile.eraserSize 非法取值：%1（仅支持 32/64/128）")
                             .arg(static_cast<qlonglong>(eraserD)));
 
+    // quickColorEnabled / quickColors：可选字段，缺省关闭 + 红/蓝/绿；
+    // 存在时严格校验类型与白名单（旧版插件不发送，按缺省处理）
+    bool quickEnabled = false;
+    QStringList quickColors = {
+        QStringLiteral("red"), QStringLiteral("blue"), QStringLiteral("green")
+    };
+    if (o.contains(QStringLiteral("quickColorEnabled"))) {
+        const QJsonValue qe = o.value(QStringLiteral("quickColorEnabled"));
+        if (!qe.isBool())
+            return failWith(reason,
+                            QStringLiteral("nextProfile.quickColorEnabled 必须为布尔值"));
+        quickEnabled = qe.toBool();
+    }
+    if (o.contains(QStringLiteral("quickColors"))) {
+        const QJsonValue qv = o.value(QStringLiteral("quickColors"));
+        if (!qv.isArray())
+            return failWith(reason,
+                            QStringLiteral("nextProfile.quickColors 必须为数组"));
+        const QJsonArray arr = qv.toArray();
+        if (arr.size() != 3)
+            return failWith(reason,
+                            QStringLiteral("nextProfile.quickColors 必须恰好包含 3 个颜色"));
+        QStringList parsed;
+        for (const QJsonValue& item : arr) {
+            if (!item.isString())
+                return failWith(reason,
+                                QStringLiteral("nextProfile.quickColors 项必须为字符串"));
+            const QString name = item.toString();
+            if (!isPaletteColor(name))
+                return failWith(reason,
+                                QStringLiteral("nextProfile.quickColors 非法取值：%1").arg(name));
+            parsed.append(name);
+        }
+        quickColors = parsed;
+    }
+
     out.collapsed = collapsedV.toBool();
     out.mode = mode;
     out.penKind = kind;
     out.penWidth = width;
     out.penColor = color;
     out.eraserSize = static_cast<int>(eraserD);
+    out.quickColorEnabled = quickEnabled;
+    out.quickColors = quickColors;
     return true;
 }
 
@@ -258,12 +302,22 @@ bool parseCollabLine(const QByteArray& line, CollabSnapshot& out, QString* reaso
 
 QString collabPresetSummary(const CollabPreset& preset)
 {
-    return QStringLiteral("collapsed=%1 mode=%2 kind=%3 width=%4 color=%5 eraser=%6")
+    QStringList quick = preset.quickColors;
+    const QStringList defaults = {
+        QStringLiteral("red"), QStringLiteral("blue"), QStringLiteral("green")
+    };
+    for (int i = quick.size(); i < 3; ++i)
+        quick.append(defaults.at(i));
+    quick = quick.mid(0, 3);
+    return QStringLiteral("collapsed=%1 mode=%2 kind=%3 width=%4 color=%5 eraser=%6 "
+                          "quick=%7 colors=%8")
         .arg(preset.collapsed ? 1 : 0)
         .arg(preset.mode, preset.penKind)
         .arg(preset.penWidth)
         .arg(preset.penColor)
-        .arg(preset.eraserSize);
+        .arg(preset.eraserSize)
+        .arg(preset.quickColorEnabled ? 1 : 0)
+        .arg(quick.join(QLatin1Char(',')));
 }
 
 } // namespace lp

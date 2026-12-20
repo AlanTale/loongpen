@@ -25,7 +25,9 @@ public class CollabMessageTests
                 PenKind = "hard",
                 PenWidth = 8,
                 PenColor = "red",
-                EraserSize = 64
+                EraserSize = 64,
+                QuickColorEnabled = true,
+                QuickColors = new List<string> { "gray", "green", "blue" }
             }
         };
 
@@ -52,6 +54,10 @@ public class CollabMessageTests
         Assert.Equal(8, profile.GetProperty("penWidth").GetInt32());
         Assert.Equal("red", profile.GetProperty("penColor").GetString());
         Assert.Equal(64, profile.GetProperty("eraserSize").GetInt32());
+        Assert.True(profile.GetProperty("quickColorEnabled").GetBoolean());
+        Assert.Equal(
+            new[] { "gray", "green", "blue" },
+            profile.GetProperty("quickColors").EnumerateArray().Select(x => x.GetString()).ToArray());
         // 白名单之外不应出现其它字段
         Assert.Equal(
             new[] { "v", "revision", "state", "courseKey", "courseName", "nextProfile", "sentAt" }.OrderBy(x => x),
@@ -108,19 +114,30 @@ public class CollabMessageTests
             WireState = "class",
             CourseKey = "n:数学",
             CourseName = "数学",
-            NextProfile = new CourseProfile { Mode = "pen", PenColor = "green" }
+            NextProfile = new CourseProfile
+            {
+                Mode = "pen",
+                PenColor = "green",
+                QuickColorEnabled = true,
+                QuickColors = new List<string> { "blue", "red", "black" }
+            }
         };
 
-        var bytes = CollabMessage.SerializeToBytes(preset, 5);
+        // 固定发送时间：避免两次序列化跨毫秒导致 sentAt 不同而偶发失败
+        var fixedTime = new DateTimeOffset(2026, 3, 5, 8, 9, 10, 123, TimeSpan.FromHours(8));
+        var message = CollabMessage.Create(preset, 5, fixedTime);
+        var bytes = CollabMessage.SerializeToBytes(message);
         var json = Encoding.UTF8.GetString(bytes);
 
-        Assert.Equal(json, CollabMessage.Serialize(preset, 5));
+        Assert.Equal(json, CollabMessage.Serialize(message));
         var back = CollabMessage.Deserialize(json);
         Assert.NotNull(back);
         Assert.Equal(5, back!.Revision);
         Assert.Equal("数学", back.CourseName);
         Assert.NotNull(back.NextProfile);
         Assert.Equal("green", back.NextProfile!.PenColor);
+        Assert.True(back.NextProfile.QuickColorEnabled);
+        Assert.Equal(new[] { "blue", "red", "black" }, back.NextProfile.QuickColors);
     }
 
     [Fact]
@@ -186,10 +203,19 @@ public class CollabMessageTests
             CourseName = "数学",
             NextProfile = null
         };
+        var e = new ResolvedPreset
+        {
+            Kind = CourseStateKind.Class,
+            WireState = "class",
+            CourseKey = "g:math",
+            CourseName = "数学",
+            NextProfile = new CourseProfile { PenWidth = 8, QuickColorEnabled = true }
+        };
 
         Assert.Equal(CollabMessage.ComputePayloadKey(a), CollabMessage.ComputePayloadKey(b));
         Assert.NotEqual(CollabMessage.ComputePayloadKey(a), CollabMessage.ComputePayloadKey(c));
         Assert.NotEqual(CollabMessage.ComputePayloadKey(a), CollabMessage.ComputePayloadKey(d));
+        Assert.NotEqual(CollabMessage.ComputePayloadKey(a), CollabMessage.ComputePayloadKey(e));
     }
 
     [Fact]

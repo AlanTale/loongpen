@@ -16,6 +16,8 @@ public class CourseProfileTests
         Assert.Equal(5, profile.PenWidth);
         Assert.Equal("red", profile.PenColor);
         Assert.Equal(64, profile.EraserSize);
+        Assert.False(profile.QuickColorEnabled);
+        Assert.Equal(new[] { "red", "blue", "green" }, profile.QuickColors);
 
         Assert.Equal(new[] { "none", "pen", "eraser" }, CourseProfile.Modes);
         Assert.Equal(new[] { "soft", "hard" }, CourseProfile.PenKinds);
@@ -128,6 +130,28 @@ public class CourseProfileTests
     }
 
     [Fact]
+    public void Normalize_快捷颜色应补齐三位并逐位校验白名单()
+    {
+        var profile = new CourseProfile
+        {
+            QuickColorEnabled = true,
+            QuickColors = new List<string> { "purple", "yellow" }
+        };
+
+        profile.Normalize();
+
+        Assert.True(profile.QuickColorEnabled);
+        Assert.Equal(new[] { "red", "yellow", "green" }, profile.QuickColors);
+
+        var valid = new CourseProfile
+        {
+            QuickColors = new List<string> { "blue", "black", "white" }
+        };
+        valid.Normalize();
+        Assert.Equal(new[] { "blue", "black", "white" }, valid.QuickColors);
+    }
+
+    [Fact]
     public void Clone_应产生独立副本()
     {
         var original = new CourseProfile
@@ -137,7 +161,9 @@ public class CourseProfileTests
             PenKind = "hard",
             PenWidth = 8,
             PenColor = "blue",
-            EraserSize = 128
+            EraserSize = 128,
+            QuickColorEnabled = true,
+            QuickColors = new List<string> { "green", "yellow", "black" }
         };
 
         var clone = original.Clone();
@@ -146,22 +172,26 @@ public class CourseProfileTests
 
         clone.PenWidth = 3;
         clone.Mode = "eraser";
+        clone.QuickColors![0] = "white";
         Assert.Equal(8, original.PenWidth);
         Assert.Equal("pen", original.Mode);
+        Assert.Equal("green", original.QuickColors[0]);
         Assert.NotEqual(original, clone);
     }
 
     [Fact]
     public void 等价比较应按字段值()
     {
-        var a = new CourseProfile { Collapsed = true, Mode = "pen", PenKind = "hard", PenWidth = 8, PenColor = "red", EraserSize = 64 };
-        var b = new CourseProfile { Collapsed = true, Mode = "pen", PenKind = "hard", PenWidth = 8, PenColor = "red", EraserSize = 64 };
-        var c = new CourseProfile { Collapsed = true, Mode = "pen", PenKind = "hard", PenWidth = 9, PenColor = "red", EraserSize = 64 };
+        var a = new CourseProfile { Collapsed = true, Mode = "pen", PenKind = "hard", PenWidth = 8, PenColor = "red", EraserSize = 64, QuickColorEnabled = true, QuickColors = new List<string> { "red", "green", "blue" } };
+        var b = new CourseProfile { Collapsed = true, Mode = "pen", PenKind = "hard", PenWidth = 8, PenColor = "red", EraserSize = 64, QuickColorEnabled = true, QuickColors = new List<string> { "red", "green", "blue" } };
+        var c = new CourseProfile { Collapsed = true, Mode = "pen", PenKind = "hard", PenWidth = 9, PenColor = "red", EraserSize = 64, QuickColorEnabled = true, QuickColors = new List<string> { "red", "green", "blue" } };
+        var d = new CourseProfile { Collapsed = true, Mode = "pen", PenKind = "hard", PenWidth = 8, PenColor = "red", EraserSize = 64, QuickColorEnabled = true, QuickColors = new List<string> { "red", "yellow", "blue" } };
 
         Assert.True(a.Equals(b));
         Assert.True(a == b);
         Assert.False(a.Equals(c));
         Assert.True(a != c);
+        Assert.False(a.Equals(d));
         Assert.Equal(a.GetHashCode(), b.GetHashCode());
         Assert.False(a.Equals(null));
     }
@@ -176,10 +206,6 @@ public class CourseProfilesConfigTests
 
         Assert.Equal(1, config.SchemaVersion);
         Assert.True(config.Enabled);
-        Assert.NotNull(config.Global);
-        Assert.True(config.Global.Enabled);
-        Assert.NotNull(config.Global.Profile);
-        Assert.Equal(new CourseProfile(), config.Global.Profile);
         Assert.NotNull(config.Courses);
         Assert.Empty(config.Courses);
     }
@@ -190,17 +216,14 @@ public class CourseProfilesConfigTests
         var config = new CourseProfilesConfig
         {
             SchemaVersion = 0,
-            Global = null!,
             Courses = null!
         };
 
         config.Normalize();
 
         Assert.Equal(1, config.SchemaVersion);
-        Assert.NotNull(config.Global);
-        Assert.NotNull(config.Global.Profile);
         Assert.NotNull(config.Courses);
-        Assert.True(config.Global.Enabled);
+        Assert.True(config.Enabled);
     }
 
     [Fact]
@@ -209,11 +232,6 @@ public class CourseProfilesConfigTests
         var config = new CourseProfilesConfig
         {
             SchemaVersion = -3,
-            Global = new GlobalProfileSettings
-            {
-                Enabled = true,
-                Profile = new CourseProfile { Mode = "bad", PenWidth = 88, PenColor = "bad", EraserSize = 99 }
-            },
             Courses = new Dictionary<string, CourseProfileEntry>
             {
                 ["n:broken"] = new CourseProfileEntry
@@ -240,10 +258,6 @@ public class CourseProfilesConfigTests
         config.Normalize();
 
         Assert.Equal(1, config.SchemaVersion);
-        Assert.Equal("none", config.Global.Profile.Mode);
-        Assert.Equal(20, config.Global.Profile.PenWidth);
-        Assert.Equal("red", config.Global.Profile.PenColor);
-        Assert.Equal(64, config.Global.Profile.EraserSize);
 
         var broken = config.Courses["n:broken"];
         Assert.Equal("", broken.SubjectName);

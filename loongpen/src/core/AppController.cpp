@@ -12,6 +12,7 @@
 #include "ink/RenderWorkerImpl.h"
 #include "ink/InkInputHandler.h"
 #include "ink/PenSettingsImpl.h"
+#include "ink/DefaultPreset.h"
 #include "ui/SidebarWidget.h"
 #include "ui/SidebarState.h"
 #include "collab/CollabReceiver.h"
@@ -446,10 +447,11 @@ void AppController::createUi()
                 this, &AppController::onInteractiveGeometryChanged);
     }
 
-    // ClassIsland 协作：在 UI 构建完成、首次显示前应用待用预设。
-    // 此时 m_uiAlive 仍为 false：SidebarState 的信号只会对齐 m_mode / 刷新
-    // 两侧边栏视觉，不会触发 setInkMode 与布局；PenSettings 信号驱动已创建
-    // 的参数面板同步。未收到有效预设（或 nextProfile=null）时保持默认状态。
+    // 先应用 loongpen 设置的全局默认预设（进入放映的基线），再由 ClassIsland
+    // 协作的待用课程预设覆盖。此时 m_uiAlive 仍为 false：SidebarState 的信号
+    // 只会对齐 m_mode / 刷新两侧边栏视觉，不会触发 setInkMode 与布局；
+    // PenSettings 信号驱动已创建的参数面板同步。
+    applyLocalDefaultPreset();
     applyPendingCollabPreset();
     // 预设可能改变了激活工具（批注/橡皮）：叠加层"画面点击归属"同步对齐
     if (m_overlay)
@@ -495,9 +497,38 @@ void AppController::destroyUi()
     m_clientRect = QRect();
 }
 
+void AppController::applyLocalDefaultPreset()
+{
+    // 设置页「全局默认」维护的本地预设：作为每次放映的基线
+    const DefaultPreset p = DefaultPreset::load();
+
+    // 会话级应用笔参数：绝不写 pen.ini、不改变持久化默认笔型
+    PenSettingsImpl::instance()->applySessionPreset(p.penKind, p.penWidth, p.penColor,
+                                                     p.eraserSize);
+
+    SidebarState::Tool tool = SidebarState::NoTool;
+    if (p.mode == QLatin1String("pen"))
+        tool = SidebarState::Pen;
+    else if (p.mode == QLatin1String("eraser"))
+        tool = SidebarState::Eraser;
+    if (m_sidebarState) {
+        m_sidebarState->applyQuickColors(p.quickColorEnabled, p.quickColors);
+        m_sidebarState->applyPreset(p.collapsed, tool);
+    }
+
+    LP_DEBUG("COLLAB",
+             "应用本地默认预设 collapsed=%d mode=%s kind=%s width=%d color=%s eraser=%d "
+             "quick=%d colors=%s",
+             p.collapsed ? 1 : 0, p.mode.toUtf8().constData(),
+             p.penKind == PenKind::Hard ? "hard" : "soft", p.penWidth,
+             DefaultPreset::colorName(p.penColor).toUtf8().constData(), p.eraserSize,
+             p.quickColorEnabled ? 1 : 0,
+             p.quickColors.join(QLatin1Char(',')).toUtf8().constData());
+}
+
 void AppController::applyPendingCollabPreset()
 {
-    // 未收到有效预设 / nextProfile=null → 保持 loongpen 原有默认状态
+    // 未收到有效预设 / nextProfile=null → 保持本地默认基线（或出厂默认）
     if (!m_collab || !m_collab->hasPendingPreset())
         return;
     const CollabPreset p = m_collab->pendingPreset();
@@ -529,14 +560,19 @@ void AppController::applyPendingCollabPreset()
         tool = SidebarState::Pen;
     else if (p.mode == QLatin1String("eraser"))
         tool = SidebarState::Eraser;
-    if (m_sidebarState)
+    if (m_sidebarState) {
+        m_sidebarState->applyQuickColors(p.quickColorEnabled, p.quickColors);
         m_sidebarState->applyPreset(p.collapsed, tool);
+    }
 
     LP_DEBUG("COLLAB",
-             "应用待用预设 collapsed=%d mode=%s kind=%s width=%d color=%s eraser=%d",
+             "应用待用预设 collapsed=%d mode=%s kind=%s width=%d color=%s eraser=%d "
+             "quick=%d colors=%s",
              p.collapsed ? 1 : 0, p.mode.toUtf8().constData(),
              p.penKind.toUtf8().constData(), p.penWidth,
-             p.penColor.toUtf8().constData(), p.eraserSize);
+             p.penColor.toUtf8().constData(), p.eraserSize,
+             p.quickColorEnabled ? 1 : 0,
+             p.quickColors.join(QLatin1Char(',')).toUtf8().constData());
 }
 
 void AppController::layoutUi()

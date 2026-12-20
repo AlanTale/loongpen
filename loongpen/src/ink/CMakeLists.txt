@@ -8,6 +8,7 @@
 
 set(LPINK_SOURCES
     BezierSmoother.h       BezierSmoother.cpp
+    DefaultPreset.h        DefaultPreset.cpp
     EraserEngine.h         EraserEngine.cpp
     InkStoreImpl.h         InkStoreImpl.cpp
     PenSettingsImpl.h      PenSettingsImpl.cpp

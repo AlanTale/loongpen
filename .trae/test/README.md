@@ -42,9 +42,9 @@ wsl -d Ubuntu -u root -- bash /mnt/d/.wuzhou_app/AI/PPT/.trae/test/lp-final.sh -
 | `lp-ribbon-check.sh` | 变宽笔迹无镂空、边缘抗锯齿、恒压线宽一致、公切线轮廓无折角、低分屏 2x 超采样边缘平滑、抑抖有效 |
 | `lp-softpen-profile.sh` | 软笔剖面：行笔恒宽（与速度无关）、末尾 100ms 时间窗回锋（快写尾长/慢写尾短）、末点权重 0.5、起笔圆 0.2W、末尾停留不收锋（钝圆头）、实时与重建一致 |
 | `lp-update-unit.sh` | 自动更新：版本比较、清单严格校验、资产选择、12:00-14:00/18:00-19:00 时间窗、root 助手白名单与哈希边界、关于页「重置」清配置与缓存 |
-| `lp-settings-smoke.sh` | 设置界面：三页导航/主页状态/更新卡片/重新检测/安装状态映射/教程与关于内容/重置按钮对齐与取消、确认分支；Xvfb 后台启动不弹设置、`--show-settings` 唤起/首次打开、Esc 关闭 |
+| `lp-settings-smoke.sh` | 设置界面：四页导航（主页/全局默认/教程/关于）、全局默认预设编辑与持久化（无启用开关、含恢复出厂设置与单科协作引导语）/主页状态/更新卡片/重新检测/安装状态映射/教程与关于内容/重置按钮对齐与取消、确认分支；Xvfb 后台启动不弹设置、`--show-settings` 唤起/首次打开、Esc 关闭 |
 | `lp-classisland-unit.sh` | ClassIsland 插件 .NET 单元测试（临时目录 `dotnet test -c Release`，缺 dotnet 即失败）；只读校验工作区 `dist/` 关键产物（manifest.yml、入口 DLL、图标、.cipx） |
-| `lp-classisland-install-test.sh` | ClassIsland 插件安装器：自动探测/幂等零写入/自修复/保留 `.disabled` 与更新重装/拒绝 id 不符/手选目录与优先级/卸载保留 `course-profiles.json`/root 跳过/未检测到跳过/运行中进程推算 data 目录 |
+| `lp-classisland-install-test.sh` | ClassIsland 插件安装器：自动探测/幂等零写入/自修复/保留 `.disabled` 与更新重装/拒绝 id 不符/手选目录与优先级/卸载保留 `course-profiles.json`/root 跳过/未检测到跳过/运行中进程推算 data 目录/只读探测（NotInstalled/AlreadyInstalled/Outdated，不写盘、不自动安装） |
 | `lp-classisland-protocol-test.sh` | Xvfb + 模拟 WPS 放映事件 + Unix Socket 注入：放映前只缓存、进入应用预设、放映中切课（含 eraser 预设）不立即生效且笔迹保留、退出重进应用新预设、`pen.ini` 不改写、非法消息丢弃、`nextProfile=null` 保持默认、课间全局预设延迟生效 |
 
 ## 扩展套件（`--full` 追加）

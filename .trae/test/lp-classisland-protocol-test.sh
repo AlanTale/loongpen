@@ -14,7 +14,8 @@
 #   P3 放映中实际绘制后切换课程（含 eraser 预设消息），当前放映不变：
 #      不应用预设、不切模式（无 批注模式=2）、不清页、不重建 UI、笔迹像素保留，
 #      且继续书写仍为 pen（说明当前工具未被改）
-#   P4 退出后重新进入放映应用物理预设（展开/批注/软笔 6px/蓝/橡皮 128）
+#   P4 退出后重新进入放映应用物理预设（展开/批注/软笔 6px/蓝/橡皮 128/
+#      快捷颜色开 黄/绿/黑）
 #   P5 非法消息（非 JSON/v=2/非法颜色/非法模式/缺字段/超长/非法 state）被丢弃，
 #      缓存不变；退出重进仍应用物理预设
 #   P6 nextProfile=null 后重进放映不应用任何预设、保持默认、进程存活
@@ -83,11 +84,12 @@ printf '[pen]\nkind=soft\n' > "$PEN_INI"
 PEN_HASH=$(sha256sum "$PEN_INI" | awk '{print $1}')
 SOCK="$D/classisland.sock"
 
-check_pen_unchanged() {  # check_pen_unchanged 描述
-    local h content
+check_pen_unchanged() {  # check_pen_unchanged 描述 [期望笔型，默认 soft]
+    local h content expect
+    expect="${2:-soft}"
     content=$(tr '\n' ' ' < "$PEN_INI" 2>/dev/null)
     h=$(sha256sum "$PEN_INI" 2>/dev/null | awk '{print $1}')
-    if [ "$h" = "$PEN_HASH" ] && grep -q '^kind=soft$' "$PEN_INI"; then
+    if [ "$h" = "$PEN_HASH" ] && grep -q "^kind=${expect}$" "$PEN_INI"; then
         ok "$1"
     else
         bad "$1（pen.ini 被改写为：$content）"
@@ -455,7 +457,7 @@ sleep 1.2
 
 # 注入物理预设 B（SPEC 场景）
 mark
-inject_line '{"v":1,"revision":3,"state":"class","courseKey":"g:phys","courseName":"物理","nextProfile":{"collapsed":false,"mode":"pen","penKind":"soft","penWidth":6,"penColor":"blue","eraserSize":128},"sentAt":"2026-01-01T08:02:00"}'
+inject_line '{"v":1,"revision":3,"state":"class","courseKey":"g:phys","courseName":"物理","nextProfile":{"collapsed":false,"mode":"pen","penKind":"soft","penWidth":6,"penColor":"blue","eraserSize":128,"quickColorEnabled":true,"quickColors":["yellow","green","black"]},"sentAt":"2026-01-01T08:02:00"}'
 if wait_new '收到快照 rev=3' 6; then
     ok "P3 收到物理预设快照 rev=3"
 else
@@ -531,8 +533,8 @@ else
 fi
 APPLY2=$(latest_new '应用待用预设 collapsed=')
 echo "    应用日志：${APPLY2:-<空>}"
-if printf '%s' "$APPLY2" | grep -q 'collapsed=0 mode=pen kind=soft width=6 color=blue eraser=128'; then
-    ok "P4 重进应用物理预设 B（collapsed=0/mode=pen/soft/6/blue/128）"
+if printf '%s' "$APPLY2" | grep -q 'collapsed=0 mode=pen kind=soft width=6 color=blue eraser=128 quick=1 colors=yellow,green,black'; then
+    ok "P4 重进应用物理预设 B（collapsed=0/mode=pen/soft/6/blue/128/快捷色 黄绿黑）"
 else
     bad "P4 重进应用参数不符：${APPLY2:-<空>}"
 fi
@@ -559,8 +561,11 @@ inject_line '{"v":1,"revision":23,"state":"class","courseKey":"g:x","courseName"
 { printf '{"v":1,"revision":24,"state":"class","courseKey":"g:x","courseName":"化学"}'; head -c 20000 /dev/zero | tr '\0' ' '; } > "$D/long.json"
 inject_file "$D/long.json"
 inject_line '{"v":1,"revision":25,"state":"bogus","courseKey":"g:x","courseName":"化学","nextProfile":{"collapsed":true,"mode":"pen","penKind":"hard","penWidth":9,"penColor":"green","eraserSize":32}}'
+inject_line '{"v":1,"revision":26,"state":"class","courseKey":"g:x","courseName":"化学","nextProfile":{"collapsed":true,"mode":"pen","penKind":"hard","penWidth":9,"penColor":"green","eraserSize":32,"quickColorEnabled":"yes"}}'
+inject_line '{"v":1,"revision":27,"state":"class","courseKey":"g:x","courseName":"化学","nextProfile":{"collapsed":true,"mode":"pen","penKind":"hard","penWidth":9,"penColor":"green","eraserSize":32,"quickColors":["red","blue"]}}'
+inject_line '{"v":1,"revision":28,"state":"class","courseKey":"g:x","courseName":"化学","nextProfile":{"collapsed":true,"mode":"pen","penKind":"hard","penWidth":9,"penColor":"green","eraserSize":32,"quickColors":["red","blue","purple"]}}'
 
-NEED_DROPPED=$((DROPPED_BEFORE + 6))
+NEED_DROPPED=$((DROPPED_BEFORE + 9))
 DROP_OK=0
 for _ in $(seq 1 60); do
     if [ "$(cnt_all '丢弃非法消息')" -ge "$NEED_DROPPED" ]; then
@@ -612,8 +617,8 @@ else
     bad "P5 重进放映未应用预设"
 fi
 APPLY3=$(latest_new '应用待用预设 collapsed=')
-if printf '%s' "$APPLY3" | grep -q 'collapsed=0 mode=pen kind=soft width=6 color=blue eraser=128'; then
-    ok "P5 非法消息未影响缓存（重进仍应用物理预设 B）"
+if printf '%s' "$APPLY3" | grep -q 'collapsed=0 mode=pen kind=soft width=6 color=blue eraser=128 quick=1 colors=yellow,green,black'; then
+    ok "P5 非法消息未影响缓存（重进仍应用物理预设 B，含快捷颜色）"
 else
     bad "P5 重进应用参数异常：${APPLY3:-<空>}"
 fi
@@ -716,6 +721,72 @@ check_pen_unchanged "P7 pen.ini 仍为 soft 未变"
 # 清理本次放映（不等待可选的退出日志）
 addon_end
 sleep 0.5
+
+echo ""
+echo "=== P8 loongpen 设置页全局默认预设：恒作为放映基线（无启用开关） ==="
+# 全局默认已从 ClassIsland 插件移至 loongpen 自带设置页，持久化在 pen.ini [default]
+printf '[pen]\nkind=hard\n\n[default]\ncollapsed=true\nmode=pen\npenWidth=9\npenColor=blue\neraserSize=128\nquickColorEnabled=true\nquickColor1=red\nquickColor2=green\nquickColor3=blue\n' > "$PEN_INI"
+PEN_HASH=$(sha256sum "$PEN_INI" | awk '{print $1}')
+
+# 清空插件待用预设，验证没有 ClassIsland 预设时仍应用本地全局默认
+inject_line '{"v":1,"revision":102,"state":"breaking","courseKey":null,"courseName":null,"nextProfile":null,"sentAt":"2026-01-01T08:05:00"}'
+if wait_new '收到快照 rev=102 state=breaking' 6; then
+    ok "P8 已收到清空待用预设的快照（rev=102 next=null）"
+else
+    bad "P8 未收到清空待用预设的快照（rev=102）"
+fi
+
+mark
+addon_begin
+if wait_new '应用本地默认预设 collapsed=' 12; then
+    ok "P8 进入放映应用本地全局默认预设"
+else
+    bad "P8 进入放映未应用本地全局默认预设"
+    tail -30 "$APLOG"
+fi
+LOCAL_APPLY=$(latest_new '应用本地默认预设 collapsed=')
+echo "    应用日志：${LOCAL_APPLY:-<空>}"
+if printf '%s' "$LOCAL_APPLY" | grep -q 'collapsed=1 mode=pen kind=hard width=9 color=blue eraser=128 quick=1 colors=red,green,blue'; then
+    ok "P8 本地全局默认参数匹配（collapsed=1/mode=pen/hard/9/blue/128/快捷色 红绿蓝）"
+else
+    bad "P8 本地全局默认参数不符：${LOCAL_APPLY:-<空>}"
+fi
+[ "$(cnt_since '应用待用预设 collapsed=')" -eq 0 ] && ok "P8 无插件预设时不应用待用预设" || bad "P8 无插件预设时错误应用待用预设"
+if wait_new 'UI 布局完成 client=' 10; then
+    ok "P8 放映 UI 布局完成"
+else
+    bad "P8 放映 UI 未完成布局"
+fi
+sleep 0.8
+mark
+draw_stroke
+sleep 0.8
+if wait_new '开始笔迹 id=-?[0-9]+ page=[0-9]+ role=pen' 6; then
+    ok "P8 本地默认模式为批注（绘制产生 pen 笔迹）"
+else
+    bad "P8 本地默认模式下未产生 pen 笔迹"
+fi
+if [ "$HAVE_CONVERT" -eq 1 ]; then
+    sleep 0.4
+    if convert x:root "$D/after-local-default.png" 2>/dev/null; then
+        PIX_LOCAL=$(convert "$D/after-local-default.png" -format "%[pixel:p{600,400}]" info: 2>/dev/null)
+        echo "    本地默认绘制后 (600,400) 像素：$PIX_LOCAL"
+        if printf '%s' "$PIX_LOCAL" | sed -nE 's/^s?rgba?\(([0-9.]+),([0-9.]+),([0-9.]+).*/\1 \2 \3/p' \
+            | awk '{ exit !($1 < 100 && $2 >= 80 && $2 <= 160 && $3 > 160) }'; then
+            ok "P8 像素验证：出现蓝色笔迹（本地默认 9px 蓝色）"
+        else
+            bad "P8 像素验证：未检测到蓝色笔迹（$PIX_LOCAL）"
+        fi
+    else
+        echo "    提示：截图失败，跳过 P8 像素级笔迹校验"
+    fi
+else
+    echo "    提示：缺少 convert，跳过 P8 像素级笔迹校验"
+fi
+check_pen_unchanged "P8 pen.ini 未被改写（仍 hard）" hard
+
+addon_end
+sleep 0.6
 
 echo ""
 echo "=== 8. 进程状态与日志留档 ==="

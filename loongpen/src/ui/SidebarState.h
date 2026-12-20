@@ -17,6 +17,7 @@
 // ============================================================================
 
 #include <QObject>
+#include <QStringList>
 
 namespace lp {
 
@@ -31,6 +32,9 @@ public:
     Tool activeTool() const { return m_activeTool; }
     bool panelVisible() const { return m_panelVisible; }
     bool collapsed() const { return m_collapsed; }
+    // 批注快捷选色：功能开关与从上至下 3 个颜色名（六色调色板内）
+    bool quickColorEnabled() const { return m_quickColorEnabled; }
+    QStringList quickColors() const { return m_quickColors; }
 
     // 本次放映内的垂直位置：以「栏中心占客户区高度的比例」表示
     // （0=客户区顶端，1=底端，0.5=居中）。用中心而不是顶边，是为了让
@@ -59,6 +63,9 @@ public:
     // 合法，其余归 NoTool）。仅在 reset() 之后、UI 已构建好时调用；
     // 视觉状态有变化才发 changed，折叠态有变化才发 collapsedChanged。
     void applyPreset(bool collapsed, Tool tool);
+    // 由当前会话的全局默认 / 单科预设下发快捷选色配置（仅本次放映有效）；
+    // 自动补齐/校验为 3 个合法调色板颜色，有变化才发 changed。
+    void applyQuickColors(bool enabled, const QStringList& colors);
 
 signals:
     void changed();            // 激活工具或面板显隐变化（两侧据此重绘）
@@ -69,6 +76,9 @@ private:
     bool m_panelVisible = false;
     bool m_collapsed = false;   // 默认展开（仅内存，不持久化）
     qreal m_barCenterRatio = 0.5;   // 栏中心占客户区高度的比例（仅内存，不持久化）
+    bool m_quickColorEnabled = false;   // 快捷选色默认关闭（随预设下发，仅内存）
+    QStringList m_quickColors = { QStringLiteral("red"), QStringLiteral("blue"),
+                                  QStringLiteral("green") };
 };
 
 } // namespace lp

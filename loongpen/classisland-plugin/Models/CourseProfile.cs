@@ -26,6 +26,15 @@ public sealed class CourseProfile : IEquatable<CourseProfile>
     /// <summary>默认颜色名</summary>
     public const string DefaultPenColor = "red";
 
+    /// <summary>批注快捷选色默认关闭</summary>
+    public const bool DefaultQuickColorEnabled = false;
+
+    /// <summary>批注快捷选色槽位数（从上至下）</summary>
+    public const int QuickColorSlotCount = 3;
+
+    /// <summary>批注快捷选色默认顺序：红 / 蓝 / 绿（从上至下）</summary>
+    public static readonly IReadOnlyList<string> DefaultQuickColors = new[] { "red", "blue", "green" };
+
     /// <summary>可选批注模式：不启用 / 批注 / 橡皮</summary>
     public static readonly IReadOnlyList<string> Modes = new[] { "none", "pen", "eraser" };
 
@@ -67,8 +76,15 @@ public sealed class CourseProfile : IEquatable<CourseProfile>
     /// <summary>橡皮尺寸：32 | 64 | 128</summary>
     public int EraserSize { get; set; } = DefaultEraserSize;
 
+    /// <summary>批注快捷选色开关（默认关闭）</summary>
+    public bool QuickColorEnabled { get; set; } = DefaultQuickColorEnabled;
+
+    /// <summary>批注快捷选色：从上至下 3 个颜色名（六色调色板内，默认红/蓝/绿）</summary>
+    public List<string> QuickColors { get; set; } = new(DefaultQuickColors);
+
     /// <summary>
-    /// 归一化：非法或缺失的枚举值回退默认值，笔迹宽度夹紧到 1..20。
+    /// 归一化：非法或缺失的枚举值回退默认值，笔迹宽度夹紧到 1..20，
+    /// 快捷颜色补齐为 3 位并逐位校验调色板白名单。
     /// 返回自身，便于链式调用。
     /// </summary>
     public CourseProfile Normalize()
@@ -81,6 +97,15 @@ public sealed class CourseProfile : IEquatable<CourseProfile>
         {
             EraserSize = DefaultEraserSize;
         }
+
+        var quickSource = QuickColors;
+        var normalizedQuick = new List<string>(QuickColorSlotCount);
+        for (var i = 0; i < QuickColorSlotCount; i++)
+        {
+            var candidate = quickSource != null && i < quickSource.Count ? quickSource[i] : null;
+            normalizedQuick.Add(NormalizeChoice(candidate, PenColors, DefaultQuickColors[i]));
+        }
+        QuickColors = normalizedQuick;
         return this;
     }
 
@@ -94,7 +119,11 @@ public sealed class CourseProfile : IEquatable<CourseProfile>
             PenKind = PenKind,
             PenWidth = PenWidth,
             PenColor = PenColor,
-            EraserSize = EraserSize
+            EraserSize = EraserSize,
+            QuickColorEnabled = QuickColorEnabled,
+            QuickColors = QuickColors is null
+                ? new List<string>(DefaultQuickColors)
+                : new List<string>(QuickColors)
         };
     }
 
@@ -108,14 +137,46 @@ public sealed class CourseProfile : IEquatable<CourseProfile>
             && string.Equals(PenKind, other.PenKind, StringComparison.Ordinal)
             && PenWidth == other.PenWidth
             && string.Equals(PenColor, other.PenColor, StringComparison.Ordinal)
-            && EraserSize == other.EraserSize;
+            && EraserSize == other.EraserSize
+            && QuickColorEnabled == other.QuickColorEnabled
+            && QuickColorsEqual(QuickColors, other.QuickColors);
     }
 
     public override bool Equals(object? obj) => obj is CourseProfile other && Equals(other);
 
     public override int GetHashCode()
     {
-        return HashCode.Combine(Collapsed, Mode, PenKind, PenWidth, PenColor, EraserSize);
+        var hash = new HashCode();
+        hash.Add(Collapsed);
+        hash.Add(Mode, StringComparer.Ordinal);
+        hash.Add(PenKind, StringComparer.Ordinal);
+        hash.Add(PenWidth);
+        hash.Add(PenColor, StringComparer.Ordinal);
+        hash.Add(EraserSize);
+        hash.Add(QuickColorEnabled);
+        if (QuickColors != null)
+        {
+            foreach (var color in QuickColors)
+            {
+                hash.Add(color, StringComparer.Ordinal);
+            }
+        }
+        return hash.ToHashCode();
+    }
+
+    private static bool QuickColorsEqual(List<string>? left, List<string>? right)
+    {
+        if (ReferenceEquals(left, right)) return true;
+        if (left is null || right is null) return false;
+        if (left.Count != right.Count) return false;
+        for (var i = 0; i < left.Count; i++)
+        {
+            if (!string.Equals(left[i], right[i], StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     public static bool operator ==(CourseProfile? left, CourseProfile? right)

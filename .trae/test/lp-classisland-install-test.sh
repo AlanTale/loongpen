@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# lp-classisland-install-test.sh —— ClassIsland 插件自动安装器回归测试
+# lp-classisland-install-test.sh —— ClassIsland 插件安装器回归测试
 #
 # 方式：用 g++ 编译临时 harness（test.cpp + src/collab/ClassIslandPluginInstaller.cpp），
 #       每例使用独立隔离的临时 HOME/XDG 环境，调用显式重载或生产入口逐项断言：
@@ -15,6 +15,7 @@
 #   8  root（生产入口）→ SkippedRoot，不创建插件目录
 #   9  未检测到 ClassIsland（含非 root 生产入口）→ NoClassIsland，不创建无关目录
 #   10 运行中 ClassIsland 进程（文件夹版）→ 自动探测命中 <包根>/data
+#   11 只读探测 inspect：NotInstalled/AlreadyInstalled/Outdated，不创建目录、不写指纹
 #
 # 用法：wsl -d Ubuntu -u root -- bash /mnt/d/.wuzhou_app/AI/PPT/.trae/test/lp-classisland-install-test.sh
 # ============================================================================
@@ -123,6 +124,7 @@ static const char* stateName(CollabPluginInstallResult::State s)
     case CollabPluginInstallResult::State::Reinstalled: return "Reinstalled";
     case CollabPluginInstallResult::State::Uninstalled: return "Uninstalled";
     case CollabPluginInstallResult::State::NotInstalled: return "NotInstalled";
+    case CollabPluginInstallResult::State::Outdated: return "Outdated";
     }
     return "Unknown";
 }
@@ -158,6 +160,10 @@ int main(int argc, char** argv)
         printResult(uninstallClassIslandPlugin(arg(2)));
     } else if (cmd == QLatin1String("prod")) {
         printResult(ensureClassIslandPluginInstalled());
+    } else if (cmd == QLatin1String("inspect")) {
+        printResult(inspectClassIslandPluginStatus(arg(2), arg(3)));
+    } else if (cmd == QLatin1String("inspect-auto")) {
+        printResult(inspectClassIslandPluginStatus(arg(2), QString()));
     } else if (cmd == QLatin1String("set-manual")) {
         setManualClassIslandDataDir(arg(2));
         std::printf("OK\n");
@@ -449,6 +455,36 @@ expect_state "10 按进程推算目录自动安装" "$OUT" 2 Installed
 kill "$CI_PID" 2>/dev/null
 wait "$CI_PID" 2>/dev/null
 CI_PID=""
+
+echo ""
+echo "=== 11. 只读探测 inspectClassIslandPluginStatus（启动不自动安装） ==="
+H11="$D/h11"
+CID="$D/ciroot-probe/data"
+mkdir -p "$H11/.config" "$H11/.local/share" "$H11/.cache" "$CID"
+OUT=$(run_iso "$H11" -- inspect "$D/src" "$CID")
+expect_state "11 空数据目录只读探测返回 NotInstalled" "$OUT" 10 NotInstalled
+[ ! -e "$CID/Plugins" ] \
+    && ok "11 只读探测未创建 Plugins 目录" || bad "11 只读探测创建了 Plugins 目录"
+[ ! -e "$H11/.local/share/loongpen/classisland-plugin-install.state" ] \
+    && ok "11 只读探测未写安装指纹" || bad "11 只读探测写了安装指纹"
+
+OUT=$(run_iso "$H11" -- ensure "$D/src" "$CID")
+expect_state "11 手动安装基线" "$OUT" 2 Installed
+OUT=$(run_iso "$H11" -- inspect "$D/src" "$CID")
+expect_state "11 安装后只读探测返回 AlreadyInstalled" "$OUT" 1 AlreadyInstalled
+
+# 删除入口 DLL 模拟旧版/不完整安装：探测应报 Outdated 且不得自动修复
+rm -f "$CID/Plugins/loongpen.coursecollab/$ENTRY_DLL"
+OUT=$(run_iso "$H11" -- inspect "$D/src" "$CID")
+expect_state "11 文件缺失时只读探测返回 Outdated" "$OUT" 11 Outdated
+[ ! -f "$CID/Plugins/loongpen.coursecollab/$ENTRY_DLL" ] \
+    && ok "11 Outdated 后只读探测未自动写回文件" \
+    || bad "11 Outdated 后只读探测写入了文件"
+
+OUT=$(run_iso "$H11" "CLASSISLAND_DATA_DIR=$CID" -- inspect-auto "$D/src")
+expect_state "11 自动探测命中数据目录仍返回 Outdated（只读不写盘）" "$OUT" 11 Outdated
+[ ! -f "$CID/Plugins/loongpen.coursecollab/$ENTRY_DLL" ] \
+    && ok "11 自动探测不安装、不写回缺失文件" || bad "11 自动探测改写了插件目录"
 
 echo ""
 echo "RESULT: PASS=$PASS FAIL=$FAIL"

@@ -15,8 +15,6 @@ public class CourseProfileStoreTests
         {
             Assert.Equal(1, store.Config.SchemaVersion);
             Assert.True(store.Config.Enabled);
-            Assert.True(store.Config.Global.Enabled);
-            Assert.Equal(new CourseProfile(), store.Config.Global.Profile);
             Assert.Empty(store.Config.Courses);
             Assert.Equal(Path.Combine(temp.Combine("config"), "course-profiles.json"), store.FilePath);
         }
@@ -32,8 +30,6 @@ public class CourseProfileStoreTests
         var store = new CourseProfileStore(folder);
         using (store)
         {
-            store.Config.Global.Profile.Mode = "pen";
-            store.Config.Global.Profile.PenWidth = 9;
             store.Config.Courses[key] = new CourseProfileEntry
             {
                 SubjectName = "数学",
@@ -58,8 +54,9 @@ public class CourseProfileStoreTests
         // 顶层与 profile 字段均为 camelCase
         Assert.Contains("\"schemaVersion\": 1", json);
         Assert.Contains("\"enabled\": true", json);
-        Assert.Contains("\"global\"", json);
         Assert.Contains("\"courses\"", json);
+        // 全局默认已移至 loongpen，不再写入插件配置
+        Assert.DoesNotContain("\"global\"", json);
         Assert.Contains("\"subjectName\": \"数学\"", json);
         Assert.Contains("\"collapsed\": true", json);
         Assert.Contains("\"mode\": \"pen\"", json);
@@ -75,8 +72,6 @@ public class CourseProfileStoreTests
 
         // 回读应还原所有字段
         using var reloaded = new CourseProfileStore(folder);
-        Assert.Equal("pen", reloaded.Config.Global.Profile.Mode);
-        Assert.Equal(9, reloaded.Config.Global.Profile.PenWidth);
         var entry = reloaded.Config.Courses[key];
         Assert.Equal("数学", entry.SubjectName);
         Assert.True(entry.Enabled);
@@ -101,7 +96,12 @@ public class CourseProfileStoreTests
             store.Saved += (_, _) => Interlocked.Increment(ref savedCount);
             var path = Path.Combine(folder, "course-profiles.json");
 
-            store.Config.Global.Profile.PenWidth = 10;
+            store.Config.Courses["n:test"] = new CourseProfileEntry
+            {
+                SubjectName = "测试",
+                Enabled = true,
+                Profile = new CourseProfile { PenWidth = 10 }
+            };
             store.NotifyConfigChanged();
             // 刚通知时防抖窗口未到，不应立即写盘
             Assert.False(File.Exists(path));
@@ -109,7 +109,7 @@ public class CourseProfileStoreTests
             for (var i = 0; i < 4; i++)
             {
                 Thread.Sleep(15);
-                store.Config.Global.Profile.PenWidth = 10 + i;
+                store.Config.Courses["n:test"].Profile!.PenWidth = 10 + i;
                 store.NotifyConfigChanged();
             }
 
@@ -122,7 +122,7 @@ public class CourseProfileStoreTests
             store.SaveNow();
             Assert.Equal(2, Volatile.Read(ref savedCount));
             using var reloaded = new CourseProfileStore(folder);
-            Assert.Equal(13, reloaded.Config.Global.Profile.PenWidth);
+            Assert.Equal(13, reloaded.Config.Courses["n:test"].Profile!.PenWidth);
         }
     }
 
@@ -138,7 +138,12 @@ public class CourseProfileStoreTests
             store.Saved += (_, _) => Interlocked.Increment(ref savedCount);
             var path = Path.Combine(folder, "course-profiles.json");
 
-            store.Config.Global.Profile.PenColor = "green";
+            store.Config.Courses["n:test"] = new CourseProfileEntry
+            {
+                SubjectName = "测试",
+                Enabled = true,
+                Profile = new CourseProfile { PenColor = "green" }
+            };
             store.NotifyConfigChanged();
             Assert.False(File.Exists(path));
 
@@ -168,7 +173,6 @@ public class CourseProfileStoreTests
         Assert.True(store.Config.Enabled);
         Assert.Equal(1, store.Config.SchemaVersion);
         Assert.Empty(store.Config.Courses);
-        Assert.Equal(new CourseProfile(), store.Config.Global.Profile);
 
         var backups = Directory.GetFiles(folder, "course-profiles.json.corrupt.*.bak");
         Assert.Single(backups);
@@ -238,12 +242,6 @@ public class CourseProfileStoreTests
         using var store = new CourseProfileStore(folder);
 
         Assert.Equal(1, store.Config.SchemaVersion);
-        Assert.True(store.Config.Global.Profile.Collapsed);
-        Assert.Equal("none", store.Config.Global.Profile.Mode);
-        Assert.Equal("soft", store.Config.Global.Profile.PenKind);
-        Assert.Equal(20, store.Config.Global.Profile.PenWidth);
-        Assert.Equal("red", store.Config.Global.Profile.PenColor);
-        Assert.Equal(64, store.Config.Global.Profile.EraserSize);
 
         var broken = store.Config.Courses["n:broken"];
         Assert.Equal("", broken.SubjectName);
@@ -286,7 +284,12 @@ public class CourseProfileStoreTests
         using var temp = new TempDir();
         var folder = temp.Combine("config");
         var store = new CourseProfileStore(folder, TimeSpan.FromMilliseconds(100));
-        store.Config.Global.Profile.PenWidth = 12;
+        store.Config.Courses["n:test"] = new CourseProfileEntry
+        {
+            SubjectName = "测试",
+            Enabled = true,
+            Profile = new CourseProfile { PenWidth = 12 }
+        };
         store.NotifyConfigChanged();
         store.Dispose();
 
@@ -303,13 +306,17 @@ public class CourseProfileStoreTests
         var changedCount = 0;
         store.ConfigChanged += (_, _) => Interlocked.Increment(ref changedCount);
 
-        store.Config.Global.Profile.PenWidth = 999;
-        store.Config.Global.Profile.Mode = "bad";
+        store.Config.Courses["n:test"] = new CourseProfileEntry
+        {
+            SubjectName = "测试",
+            Enabled = true,
+            Profile = new CourseProfile { PenWidth = 999, Mode = "bad" }
+        };
         store.NotifyConfigChanged();
 
         Assert.Equal(1, Volatile.Read(ref changedCount));
-        Assert.Equal(20, store.Config.Global.Profile.PenWidth);
-        Assert.Equal("none", store.Config.Global.Profile.Mode);
+        Assert.Equal(20, store.Config.Courses["n:test"].Profile!.PenWidth);
+        Assert.Equal("none", store.Config.Courses["n:test"].Profile!.Mode);
         // 清理定时器，避免退出后仍有写入
         store.Dispose();
     }

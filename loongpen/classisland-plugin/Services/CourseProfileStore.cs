@@ -340,11 +340,6 @@ public sealed class CourseProfileStore : IDisposable
         {
             SchemaVersion = source.SchemaVersion,
             Enabled = source.Enabled,
-            Global = new GlobalProfileSettings
-            {
-                Enabled = source.Global?.Enabled ?? true,
-                Profile = (source.Global?.Profile ?? new CourseProfile()).Clone()
-            },
             Courses = new Dictionary<string, CourseProfileEntry>(StringComparer.Ordinal)
         };
         if (source.Courses != null)
