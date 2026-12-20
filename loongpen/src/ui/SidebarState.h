@@ -55,6 +55,10 @@ public:
     void switchToPenAfterClear();
     // 退出/进入放映复位：激活工具/面板显隐/收起态/垂直位置全部回到初始
     void reset();
+    // 按课程预设直接设定折叠态与激活工具（面板一律隐藏；tool 仅 Pen/Eraser
+    // 合法，其余归 NoTool）。仅在 reset() 之后、UI 已构建好时调用；
+    // 视觉状态有变化才发 changed，折叠态有变化才发 collapsedChanged。
+    void applyPreset(bool collapsed, Tool tool);
 
 signals:
     void changed();            // 激活工具或面板显隐变化（两侧据此重绘）

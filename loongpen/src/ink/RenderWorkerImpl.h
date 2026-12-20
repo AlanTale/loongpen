@@ -29,6 +29,7 @@
 #include <functional>
 
 class QPainter;
+class QPainterPath;
 
 namespace lp {
 
@@ -83,6 +84,9 @@ private:
                            const QSizeF& physSize) const;
     void drawStrokePoints(QPainter& p, const QVector<InkPoint>& pts,
                           const QColor& color, qreal baseWidthPhys) const;
+    // 抗锯齿填充一条笔迹轮廓：开启 Antialiasing + 单次 fillPath（WindingFill）。
+    // DPR≈1 的低分辨率屏再走 2x 超采样离屏绘制 + 2x2 盒式下采样（pen/docs 06 7.1）。
+    void fillRibbon(QPainter& p, const QPainterPath& ribbon, const QColor& color) const;
 
     void processAddSegment(const RenderTask& task);
     void processEndStroke(const RenderTask& task);

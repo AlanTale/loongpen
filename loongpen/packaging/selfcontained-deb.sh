@@ -259,6 +259,62 @@ if [ -f "$SRC/config/update.ini" ]; then
 fi
 
 # ---------------------------------------------------------------------------
+# 2b1c. ClassIsland 课程批注协作插件（内嵌发布目录）
+#
+# 打包输入为 $SRC/classisland-plugin/dist（由 classisland-plugin/build.sh 生成）。
+# loongpen 侧 ClassIslandPluginInstaller 的源目录解析优先级之一即
+# /usr/lib/loongpen/classisland-plugin，因此把发布目录安装到同一路径。
+# 关键文件缺失时先尝试调用插件构建脚本；构建后仍缺失直接中止，
+# 不得静默产出一个不含插件的安装包。
+# ---------------------------------------------------------------------------
+step "ClassIsland 课程批注协作插件"
+PLUGIN_DIR="$SRC/classisland-plugin"
+PLUGIN_DIST="$PLUGIN_DIR/dist"
+PLUGIN_DLL="Loongpen.ClassIsland.CourseCollab.dll"
+# 校验发布目录是否可直接用于打包：关键文件齐全且清单 id 正确
+plugin_dist_ready() {
+    [ -f "$PLUGIN_DIST/manifest.yml" ] \
+        && [ -f "$PLUGIN_DIST/$PLUGIN_DLL" ] \
+        && [ -f "$PLUGIN_DIST/icon.png" ] \
+        && grep -q '^id:[[:space:]]*loongpen\.coursecollab' "$PLUGIN_DIST/manifest.yml"
+}
+if ! plugin_dist_ready; then
+    echo "==> 插件发布产物缺失或不完整，尝试运行 $PLUGIN_DIR/build.sh 构建"
+    if ! command -v dotnet >/dev/null 2>&1; then
+        echo "FATAL: 缺少 ClassIsland 插件产物 $PLUGIN_DIST（需 manifest.yml、$PLUGIN_DLL、icon.png），且未找到 dotnet 无法自动构建" >&2
+        exit 2
+    fi
+    if [ ! -f "$PLUGIN_DIR/build.sh" ]; then
+        echo "FATAL: 缺少插件构建脚本 $PLUGIN_DIR/build.sh" >&2
+        exit 2
+    fi
+    if ! bash "$PLUGIN_DIR/build.sh"; then
+        echo "FATAL: ClassIsland 插件构建失败（$PLUGIN_DIR/build.sh）" >&2
+        exit 2
+    fi
+    if ! plugin_dist_ready; then
+        echo "FATAL: 插件构建后仍缺少关键文件：$PLUGIN_DIST 需包含 manifest.yml（id: loongpen.coursecollab）、$PLUGIN_DLL、icon.png" >&2
+        exit 2
+    fi
+fi
+mkdir -p "$PKG$LIBDIR/classisland-plugin"
+cp -a "$PLUGIN_DIST/." "$PKG$LIBDIR/classisland-plugin/"
+# .cipx 是分发格式、.pdb 是调试符号，均不是运行文件，不进入安装目录
+rm -f "$PKG$LIBDIR/classisland-plugin"/*.cipx "$PKG$LIBDIR/classisland-plugin"/*.pdb
+# 组装后再次断言关键文件存在，防止复制环节静默丢文件
+for pf in manifest.yml "$PLUGIN_DLL" icon.png; do
+    [ -f "$PKG$LIBDIR/classisland-plugin/$pf" ] || {
+        echo "FATAL: 安装目录缺少插件关键文件 $LIBDIR/classisland-plugin/$pf" >&2
+        exit 2
+    }
+done
+grep -q '^id:[[:space:]]*loongpen\.coursecollab' \
+    "$PKG$LIBDIR/classisland-plugin/manifest.yml" || {
+    echo "FATAL: 插件 manifest.yml 的 id 不是 loongpen.coursecollab" >&2
+    exit 2
+}
+
+# ---------------------------------------------------------------------------
 # 2b2. 文档
 #
 # 自包含 deb 是实际交付物，而 FAQ 内多处引用 BUILD.md/FAQ.md 等相对路径文档
@@ -378,7 +434,7 @@ step "生成 control"
 # 内容中不含其他 $ / 反引号，无意外展开风险。
 cat > "$PKG/DEBIAN/control" <<EOF
 Package: loongpen
-Version: 0.0.1
+Version: 0.0.2
 Section: utils
 Priority: optional
 Architecture: $DEB_ARCH

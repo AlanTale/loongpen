@@ -13,8 +13,9 @@
 //      只负责发出翻页指令，绝不改页码。
 //   5. 全部 D-Bus 调用 300ms 超时并按错误回包判定失败（Qt6 无 D-Bus 异常
 //      机制），WPS 退出不崩溃。
-//   6. 退出放映（加载项 end/show=0，或心跳中断超时）：emit slideshowExited
-//      并复位 Idle、页码归零、清几何。
+//   6. 退出放映（加载项 end 事件即时；show=0 需持续 kExitConfirmMs 确认；
+//      或心跳中断超时）：emit slideshowExited 并复位 Idle、页码归零、清几何。
+//      退场确认窗口用于吸收判定抖动，避免"侧边栏闪一下就自动消失"的循环。
 // ============================================================================
 
 #include "wps/WpsMonitorImpl.h"
@@ -46,6 +47,12 @@ constexpr int kMaxPageNo = 1000000;       // 页码合法性上限：D-Bus 服�
 // 时可能把定时器节流到秒级；阈值过小会在真放映中途误退场并清掉笔迹）。
 // 只有"放映中"才计时：WPS 崩溃/被强杀时不会发 end，靠它兜底退场。
 constexpr qint64 kAddonExitMs = 10000;
+
+// 退场确认窗口：show=0 必须**持续**这么久、期间没有任何放映证据，才真正退场
+// （见 requestExit 的抖动抑制说明）。取值依据：加载项心跳 1s 一条，两台/两个
+// 加载项实例交错上报时相邻证据间隔 ≤1s，1.5s 足以吸收这种交替；同时把"旧环境
+// 无 end 事件"的真退场延后限制在 1.5s 内（有 end 事件时仍然即时生效）。
+constexpr qint64 kExitConfirmMs = 1500;
 
 qint64 nowMs()
 {
@@ -184,38 +191,73 @@ void WpsMonitorImpl::onBridgeEvent(const lp::BridgeEvent& ev)
 
     // -----------------------------------------------------------------------
     // 放映判定：只认加载项。
-    //   ① 事件类型优先：SlideShowBegin / SlideShowEnd 是 WPS 官方放映事件；
-    //   ② 其它事件（心跳/翻页/页内动画）只在携带明确 show=1/0 时采用；
+    //   ① 官方事件优先：SlideShowBegin 立即进场；SlideShowEnd 立即退场
+    //      （"放映结束"是权威事实，无需再观察）；
+    //   ② 其它事件（心跳/翻页/页内动画）只在携带明确 show=1/0 时采用：
+    //      show=1 立即进场并撤销待确认退场；
+    //      show=0 只**登记**待确认退场，由 kExitConfirmMs 窗口吸收抖动（见 requestExit）；
     //   ③ show=-1（探针未给结论）只刷新新鲜度，沿用既有判定 —— 不能把
     //      "读不到"当成"不在放映"，否则一次探针失败就会误退场清笔迹。
     // -----------------------------------------------------------------------
-    bool verdict = false;
-    const char* source = "addon";
-    switch (ev.type) {
-    case BridgeEventType::SlideshowBegin:
-        verdict = true;
-        source = "addon-begin";
-        break;
-    case BridgeEventType::SlideshowEnd:
-        verdict = false;
-        source = "addon-end";
-        break;
-    default:
-        if (ev.showVerdict == 1) {
-            verdict = true;
-            source = "addon-show";
-        } else if (ev.showVerdict == 0) {
-            verdict = false;
-            source = "addon-show";
-        } else {
-            return;   // 本条未给出结论：仅刷新新鲜度
-        }
-        break;
+    if (ev.type == BridgeEventType::SlideshowBegin) {
+        m_exitPendingMs = 0;
+        if (m_started)
+            enterFullscreen(true, "addon-begin");
+        return;
     }
+    if (ev.type == BridgeEventType::SlideshowEnd) {
+        m_exitPendingMs = 0;
+        if (m_started)
+            enterFullscreen(false, "addon-end");
+        return;
+    }
+    if (ev.showVerdict == 1) {
+        m_exitPendingMs = 0;   // 仍在放映的直接证据 → 撤销待确认退场
+        if (m_started)
+            enterFullscreen(true, "addon-show");
+    } else if (ev.showVerdict == 0) {
+        requestExit("addon-show");
+    }
+}
 
-    // 事件级即时仲裁：不用等下一次节拍（enterFullscreen 幂等，同状态直接返回）
-    if (m_started)
-        enterFullscreen(verdict, source);
+// ---------------------------------------------------------------------------
+// 退场确认（抖动抑制）
+//
+// 现场缺陷：全屏放映后侧边栏"闪现一下就自动消失"并无限循环。
+// 根因：放映判定把**每一条**上报的 show 当成立即生效的全局仲裁，退场又立刻
+//   销毁叠加层/双侧边栏并清空笔迹。只要加载项侧的判定交替出现（同机多个 WPS
+//   文档、各自加载项实例按自己的 ActivePresentation 交替心跳；退场瞬间放映窗口
+//   半销毁导致探针抖动；加载项页面重载后的新旧实例并存等），侧边栏就会
+//   "建起来 → 拆掉 → 再建起来"地连续闪烁。这类抖动源活在 WPS 进程/会话里，
+//   重启本进程无效、重启整机才暂时消失 —— 与现场描述一致。
+// 对策：show=0 先登记"待确认退场"，窗口期内任何放映证据都会撤销它；
+//   到期仍无证据才真正退场。两条来源交错（间隔 ≤1s）时永远不会退场。
+// ---------------------------------------------------------------------------
+void WpsMonitorImpl::requestExit([[maybe_unused]] const char* source)
+{
+    if (!m_started || m_state != SlideState::FullscreenPlaying)
+        return;
+    if (m_exitPendingMs == 0) {
+        m_exitPendingMs = nowMs();
+        LP_DEBUG("WPS", "收到退场判定（判据=%s）→ 挂起确认 %lld ms：期内出现放映证据即撤销"
+                        "（抑制判定抖动导致的侧边栏闪烁）",
+                 source ? source : "?", static_cast<long long>(kExitConfirmMs));
+        return;
+    }
+    confirmPendingExit(source);
+}
+
+void WpsMonitorImpl::confirmPendingExit([[maybe_unused]] const char* source)
+{
+    if (!m_started || m_state != SlideState::FullscreenPlaying || m_exitPendingMs == 0)
+        return;
+    const qint64 pending = nowMs() - m_exitPendingMs;
+    if (pending < kExitConfirmMs)
+        return;   // 确认窗口未到期：继续放映，等下一次证据或下一次节拍
+    m_exitPendingMs = 0;
+    LP_DEBUG("WPS", "退场判定持续 %lld ms 且无放映证据 → 确认退场",
+             static_cast<long long>(pending));
+    enterFullscreen(false, source);
 }
 
 bool WpsMonitorImpl::navigate(int dir)
@@ -293,6 +335,9 @@ void WpsMonitorImpl::onTick()
     // 心跳中断兜底先判定：几何轮询在弱机/窗口多时可能占用数十毫秒，放在后面
     // 会推迟"WPS 崩溃后自动退场"的时点（回归 S8 曾在高负载下卡在阈值边缘）。
     checkAddonStale();
+    // 待确认退场到期判定：退场不再由单条 show=0 即时生效，必须由节拍在确认
+    // 窗口到期后统一确认（事件侧只负责登记/撤销，见 requestExit）。
+    confirmPendingExit("addon-show-sustained");
     switch (m_mode) {
     case Mode::DBus:
         onTickDBus();
@@ -379,6 +424,9 @@ void WpsMonitorImpl::pollGeometry()
 // LP_DEBUG 不求值参数，用 [[maybe_unused]] 消除 -Wunused-parameter 告警
 void WpsMonitorImpl::enterFullscreen(bool on, [[maybe_unused]] const char* source)
 {
+    // 状态切换即作废待确认退场：避免"已进场还带着上一次的退场计时"在下一拍把
+    // 刚建好的 UI 立刻拆掉（闪烁循环的另一种成因）。
+    m_exitPendingMs = 0;
     if (on) {
         if (m_state == SlideState::FullscreenPlaying)
             return;

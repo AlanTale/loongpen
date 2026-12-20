@@ -54,6 +54,248 @@ QPointF toPixel(const InkPoint& p, const QSizeF& physSize)
     return QPointF(p.pos.x() * physSize.width(), p.pos.y() * physSize.height());
 }
 
+// 脏区外扩（物理px）：线段/圆帽之外还要覆盖抗锯齿的覆盖率溢出。
+// 鸿合实测为固定 inflateRect(4.0f)；这里取 4px 作为下限，粗笔按线宽 +2 放大。
+constexpr qreal kMinDirtyPadPx = 4.0;
+
+qreal dirtyPadPx(qreal lineWidthPhys)
+{
+    return qMax(kMinDirtyPadPx, lineWidthPhys + 2.0);
+}
+
+// 最小可视线宽（物理px）：鸿合按屏宽归一化笔宽，<1.5px 直接不画。
+// 这里抬高到 1.5px —— DPR=1 时 1px 笔只有半覆盖率的半透明像素，
+// 边缘发虚、观感呈"颗粒"，抬高后中心实心、边缘仅一像素过渡。
+constexpr qreal kMinBaseWidthPhys = 1.5;
+
+// 权重下限（抗锯齿画质下限：再细时并集覆盖率会在中心轴留镂空）
+constexpr qreal kMinWidthRatio = 0.20;
+
+// 每个 InkPoint 的半线宽（物理px）：baseWidth × max(权重, 0.20) / 2。
+// 权重即半宽比例，与鸿合 setPointsPressureInfo 的 width*2/W 归一化一致：
+// 硬笔恒 1.0；软笔起笔圆 0.2（半径 W/10）、行笔 1.0、末点收锋到 0.5。
+// 抬到最小可视线宽只动"基准宽"，不动权重：软笔起笔/收锋的宽度比例
+// （0.2 / 1.0 / 0.5）保持不变，仅细笔不再因不足 1.5px 而边缘发虚。
+qreal halfWidthAt(const InkPoint& ip, qreal basePhys)
+{
+    const qreal ratio = qMax(ip.pressure, kMinWidthRatio);
+    return qMax(basePhys * ratio, 1.0) * 0.5;
+}
+
+// 从单位向量 from 到 to 的最短有符号转角（弧度，(-π, π]）
+qreal signedTurn(const QPointF& from, const QPointF& to)
+{
+    qreal d = std::atan2(to.y(), to.x()) - std::atan2(from.y(), from.x());
+    while (d > M_PI)
+        d -= 2.0 * M_PI;
+    while (d <= -M_PI)
+        d += 2.0 * M_PI;
+    return d;
+}
+
+// 沿轮廓追加一段圆弧采样点（不含起点、含终点），折线逼近：
+// 步长 ≤ 10° 且弦长 ≤ 2px（最大矢高 < 0.05px，远小于 1px 覆盖率精度）。
+// 用折线而非 arcTo 的代价极低，同时避免把路径变成大量三次贝塞尔。
+void appendArc(QPainterPath& path, const QPointF& c, qreal r,
+               const QPointF& fromUnit, qreal delta)
+{
+    if (qAbs(delta) < 1e-6 || r <= 0.0)
+        return;
+    const qreal a0 = std::atan2(fromUnit.y(), fromUnit.x());
+    const qreal step = qMin(qreal(M_PI / 18.0), qMax(qreal(1e-3), 2.0 / r));
+    const int seg = qMax(1, int(std::ceil(qAbs(delta) / step)));
+    for (int i = 1; i <= seg; ++i) {
+        const qreal a = a0 + delta * qreal(i) / qreal(seg);
+        path.lineTo(c.x() + r * std::cos(a), c.y() + r * std::sin(a));
+    }
+}
+
+// 两直线（点 p1 方向 u1、点 p2 方向 u2，u 为单位向量）交点；近平行时返回 false
+QPointF intersectLines(const QPointF& p1, const QPointF& u1,
+                       const QPointF& p2, const QPointF& u2, bool* ok)
+{
+    const qreal den = u1.x() * u2.y() - u1.y() * u2.x();
+    if (qAbs(den) < 1e-6) {
+        *ok = false;
+        return p1;
+    }
+    const QPointF d = p2 - p1;
+    const qreal t = (d.x() * u2.y() - d.y() * u2.x()) / den;
+    *ok = true;
+    return p1 + u1 * t;
+}
+
+// 逐段并集轮廓（圆盘并集 + 公切线梯形）：几何上等价于"折线 Minkowski 和圆盘"，
+// 用于急转/回折（内侧偏移会自交）时的兜底；正常平滑笔迹不会走到这里。
+//
+// 变宽段梯形使用【外公切线】而非逐段法线偏移（文档 5.4 / 7.1：
+// "变宽段用公切线梯形共享切点"）：设两圆心距 L、半径差 Δr=r1-r2，
+// 公切线法线 n1 = cosφ·n + sinφ·u（sinφ = Δr/L），两侧边同时与两端圆相切。
+void appendRibbonUnion(QPainterPath& ribbon, const QVector<QPointF>& p,
+                       const QVector<qreal>& h)
+{
+    addDisc(ribbon, p[0], h[0]);
+    for (int i = 1; i < p.size(); ++i) {
+        const QPointF prev = p[i - 1], cur = p[i];
+        const qreal prevH = h[i - 1], curH = h[i];
+        const QPointF d = cur - prev;
+        const qreal len = std::hypot(d.x(), d.y());
+        if (len > 1e-9) {
+            const QPointF u(d.x() / len, d.y() / len);
+            const QPointF nn(-u.y(), u.x());
+            const qreal sinPhi = (prevH - curH) / len;
+            if (qAbs(sinPhi) < 1.0) {   // |Δr| >= L 时小圆完全被大圆包住，跳过梯形
+                const qreal cosPhi = std::sqrt(qMax(0.0, 1.0 - sinPhi * sinPhi));
+                const QPointF n1 = nn * cosPhi + u * sinPhi;
+                ribbon.moveTo(prev + n1 * prevH);
+                ribbon.lineTo(cur + n1 * curH);
+                ribbon.lineTo(cur - n1 * curH);
+                ribbon.lineTo(prev - n1 * prevH);
+                ribbon.closeSubpath();
+            }
+        }
+        addDisc(ribbon, cur, curH);
+    }
+}
+
+// 把点列（已平滑、含宽度权重）追加为【一条单一闭合轮廓】（文档 7.1）：
+//
+//   +侧去程轮廓线 → 末端半圆帽 → -侧反向回程 → 起笔半圆帽 → 闭合
+//
+// 这是"折线 Minkowski 和圆盘"的真实外轮廓：每段侧边取两端圆的外公切线
+// （变宽段共享切点、宽度线性过渡），顶点外侧用半径 = 半线宽 的圆弧（RoundJoin），
+// 起止用半圆帽（RoundCap）。整条笔 = 一条轮廓、一次 fillPath，接缝处没有重叠
+// 子路径，抗锯齿 alpha 不会被重复叠加；同时填充复杂度从"逐点圆盘 + 逐段梯形"
+// （数百个互相重叠的子路径、每个圆盘 4 段三次贝塞尔）降到单个简单多边形
+// （纯 lineTo），光栅化快约一个数量级，使低分屏 2x 超采样成为可能。
+//
+// 急转/小幅回折（单点转角 > 69°，或曲率半径 < 0.4×半线宽）时内侧偏移会自交，
+// WindingFill 可能扣出孔洞，此时退回 appendRibbonUnion 的圆盘并集轮廓。
+void appendRibbon(QPainterPath& ribbon, const QVector<InkPoint>& pts,
+                  const QSizeF& physSize, qreal baseWidthPhys)
+{
+    if (pts.isEmpty())
+        return;
+    const qreal basePhys = qMax(baseWidthPhys, kMinBaseWidthPhys);
+    ribbon.setFillRule(Qt::WindingFill);
+
+    // 物理像素坐标 + 半线宽；剔除重合点（< 1e-6px）避免零长段除零
+    QVector<QPointF> p;
+    QVector<qreal> h;
+    p.reserve(pts.size());
+    h.reserve(pts.size());
+    for (const InkPoint& ip : pts) {
+        const QPointF cur = toPixel(ip, physSize);
+        const qreal hw = halfWidthAt(ip, basePhys);
+        if (!p.isEmpty()
+            && std::hypot(cur.x() - p.back().x(), cur.y() - p.back().y()) < 1e-6) {
+            h.back() = hw;
+            continue;
+        }
+        p.append(cur);
+        h.append(hw);
+    }
+    if (p.isEmpty())
+        return;
+
+    if (p.size() == 1) {
+        // 单点笔迹（轻点圆点/按下圆帽）：一整圈圆，绕向与多段轮廓一致
+        ribbon.moveTo(p[0].x() + h[0], p[0].y());
+        appendArc(ribbon, p[0], h[0], QPointF(1.0, 0.0), -2.0 * M_PI);
+        ribbon.closeSubpath();
+        return;
+    }
+
+    const int n = p.size();
+    QVector<QPointF> m(n - 1);
+    QVector<qreal> segLen(n - 1);
+    bool abruptWidthStep = false;
+    for (int k = 0; k < n - 1; ++k) {
+        const QPointF d = p[k + 1] - p[k];
+        const qreal len = std::hypot(d.x(), d.y());
+        segLen[k] = len;
+        const QPointF u(d.x() / len, d.y() / len);
+        const QPointF nn(-u.y(), u.x());
+        const qreal sinPhi = (h[k] - h[k + 1]) / len;
+        if (qAbs(sinPhi) < 0.99) {
+            const qreal cosPhi = std::sqrt(qMax(0.0, 1.0 - sinPhi * sinPhi));
+            m[k] = nn * cosPhi + u * sinPhi;   // 该段 +侧的外公切线法线
+        } else {
+            // 相邻点半线宽跳变远大于点距（小圆几乎被大圆吞没），公切线趋近退化
+            m[k] = nn;
+            abruptWidthStep = true;
+        }
+    }
+
+    // 极端折叠检测：单点转角 > 69°、曲率半径 < 0.4×半线宽（内侧偏移严重自交），
+    // 或相邻点宽度突变到公切线退化。普通手抖/急写字迹（每点转角一般 < 35°，
+    // 压感宽度渐变小）不触发，保持单轮廓的快速路径。
+    bool useUnion = abruptWidthStep;
+    for (int i = 1; i < n - 1 && !useUnion; ++i) {
+        const qreal dlt = signedTurn(m[i - 1], m[i]);
+        const qreal avgLen = 0.5 * (segLen[i - 1] + segLen[i]);
+        if (qAbs(dlt) > 1.2 || (avgLen > 1e-9 && qAbs(dlt) * h[i] / avgLen >= 2.5))
+            useUnion = true;
+    }
+    if (useUnion) {
+        appendRibbonUnion(ribbon, p, h);
+        return;
+    }
+
+    // 顶点连接：外侧用半径 = 半线宽 的圆弧（与圆盘并集外缘一致）；
+    // 内侧用两段外公切线的交点（miter，与圆盘并集内角一致，不切掉内角），
+    // 转角过尖（交点到顶点 > 2×半线宽，约 >120°）时退回圆弧。
+    ribbon.moveTo(p[0] + m[0] * h[0]);
+    for (int k = 0; k < n - 1; ++k) {
+        ribbon.lineTo(p[k + 1] + m[k] * h[k + 1]);
+        if (k + 1 <= n - 2) {
+            const int v = k + 1;
+            const qreal dlt = signedTurn(m[k], m[k + 1]);
+            if (dlt > 0.0) {
+                // +侧为内侧：两段【公切线】的交点 miter（切线方向垂直于 m）
+                bool ok = false;
+                const QPointF t0(m[k].y(), -m[k].x());
+                const QPointF t1(m[k + 1].y(), -m[k + 1].x());
+                const QPointF x = intersectLines(p[v] + m[k] * h[v], t0,
+                                                 p[v] + m[k + 1] * h[v], t1, &ok);
+                if (ok && std::hypot(x.x() - p[v].x(), x.y() - p[v].y()) <= 2.0 * h[v])
+                    ribbon.lineTo(x);
+                else
+                    appendArc(ribbon, p[v], h[v], m[k], dlt);
+            } else if (dlt < 0.0) {
+                // +侧为外侧：顶点圆角
+                appendArc(ribbon, p[v], h[v], m[k], dlt);
+            }
+        }
+    }
+    appendArc(ribbon, p[n - 1], h[n - 1], m[n - 2], -M_PI);   // 末端半圆帽
+    for (int k = n - 2; k >= 0; --k) {
+        ribbon.lineTo(p[k] - m[k] * h[k]);
+        if (k > 0) {
+            const qreal dlt = signedTurn(m[k - 1], m[k]);
+            const QPointF negFrom(-m[k].x(), -m[k].y());
+            if (dlt < 0.0) {
+                // -侧为内侧：两段公切线的交点 miter（切线方向垂直于 m）
+                bool ok = false;
+                const QPointF t0(m[k].y(), -m[k].x());
+                const QPointF t1(m[k - 1].y(), -m[k - 1].x());
+                const QPointF x = intersectLines(p[k] - m[k] * h[k], t0,
+                                                 p[k] - m[k - 1] * h[k], t1, &ok);
+                if (ok && std::hypot(x.x() - p[k].x(), x.y() - p[k].y()) <= 2.0 * h[k])
+                    ribbon.lineTo(x);
+                else
+                    appendArc(ribbon, p[k], h[k], negFrom, -dlt);
+            } else if (dlt > 0.0) {
+                // -侧为外侧：顶点圆角（绕向与 +侧一致）
+                appendArc(ribbon, p[k], h[k], negFrom, -dlt);
+            }
+        }
+    }
+    const QPointF negFirst(-m[0].x(), -m[0].y());
+    appendArc(ribbon, p[0], h[0], negFirst, -M_PI);           // 起笔半圆帽
+    ribbon.closeSubpath();
+}
+
 // 点列的物理像素包围盒（显式求 min/max）。
 // 不能用 QRectF(点, QSizeF(0,0)) + united 累积：该矩形 w=h=0 属 null 矩形，
 // QRectF::united 遇 null 会直接返回另一矩形，导致包围盒退化为"最后一个点"，
@@ -294,7 +536,7 @@ void RenderWorkerImpl::processAddSegment(const RenderTask& task)
             bb |= oldTailBB;   // 替换掉的旧尾段区域也要清区重绘
         if (task.strokeId > 0) {
             // 软笔行笔半宽 = W/2，外扩一整个 W 足以覆盖圆盘与抗锯齿边缘
-            const qreal margin = basePhys + 2.0;
+            const qreal margin = dirtyPadPx(basePhys);
             dirtyLocal = bb.adjusted(-margin, -margin, margin, margin)
                              .toAlignedRect()
                              .intersected(img.rect());
@@ -315,7 +557,7 @@ void RenderWorkerImpl::processAddSegment(const RenderTask& task)
             p.end();
         }
         // 通知 UI 刷新的脏区与上面重绘范围保持一致（软笔宽度可达 2W）。
-        const qreal notifyMargin = basePhys + 2.0;
+        const qreal notifyMargin = dirtyPadPx(basePhys);
         dirty = bb.adjusted(-notifyMargin, -notifyMargin, notifyMargin, notifyMargin)
                     .toAlignedRect()
                     .intersected(img.rect());
@@ -354,7 +596,7 @@ void RenderWorkerImpl::processEndStroke(const RenderTask& task)
             return;   // 已入库：翻回该页时按矢量重建
         }
         const QRectF bb = pointsBoundingBoxPx(task.points, QSizeF(m_physSize));
-        const qreal margin = basePhys + 2.0;   // 软笔行笔半宽 W/2，外扩 W 覆盖边缘
+        const qreal margin = dirtyPadPx(basePhys);   // 软笔行笔半宽 W/2，外扩 W 覆盖边缘
         QImage& img = ensurePage_locked(task.pageIndex);
         dirty = bb.adjusted(-margin, -margin, margin, margin)
                     .toAlignedRect()
@@ -429,7 +671,8 @@ void RenderWorkerImpl::processErasePath(const RenderTask& task)
         maxWidth = qMax(maxWidth, s.baseWidth);
     // 软笔权重可达 2.0：脏区半宽按 W（2W 宽度的一半）外扩，否则粗笔迹在
     // 脏区边界外的旧像素不会被清，擦除后残留一圈边缘。硬笔略保守无副作用。
-    const qreal margin = capsulePhys * 0.5 + maxWidth * m_dpr + 2.0;
+    const qreal margin =
+        qMax(kMinDirtyPadPx, capsulePhys * 0.5 + maxWidth * m_dpr + 2.0);
     const QRectF pathBB = pointsBoundingBoxPx(task.points, physSize);
     const QRect dirty = pathBB.adjusted(-margin, -margin, margin, margin)
                             .toAlignedRect()
@@ -690,7 +933,7 @@ void RenderWorkerImpl::renderStrokes(QPainter& p, const QVector<Stroke>& strokes
         // 不相交的笔迹，再只扫描相交笔迹的点列。
         // 软笔权重可达 2.0（半径为 W），局部重绘的裁剪/剔除必须按 W 外扩，
         // 否则脏区边界处的粗笔迹段会被截掉，出现缺口或边缘缺失。
-        const qreal pad = s.baseWidth * m_dpr + 2.0;
+        const qreal pad = dirtyPadPx(s.baseWidth * m_dpr);
         const QRectF bbPx = strokeBBoxPx(s, physSize);
         if (!bbPx.adjusted(-pad, -pad, pad, pad).intersects(QRectF(*clip)))
             continue;
@@ -733,7 +976,11 @@ void RenderWorkerImpl::drawStrokeClipped(QPainter& p, const Stroke& s, const QRe
         if (i + 1 < n)
             keep[i + 1] = 1;
     }
-    // 逐段输出连续子段（一次填充一条子路径，避免子段间重复圆帽叠加）
+    // 所有连续子段合并进【同一条轮廓】后只 fillPath 一次（文档 7.1：
+    // "单一闭合轮廓 + WindingFill，整条笔只 fillPath 一次"）：笔迹多次进出
+    // 脏区时，若逐子段各自 fillPath，子段在脏区内的抗锯齿边缘会二次覆盖，
+    // 接缝处出现深点/亮缝。
+    QPainterPath ribbon;
     for (int i = 0; i < n;) {
         if (!keep[i]) {
             ++i;
@@ -742,15 +989,14 @@ void RenderWorkerImpl::drawStrokeClipped(QPainter& p, const Stroke& s, const QRe
         int j = i;
         while (j + 1 < n && keep[j + 1])
             ++j;
-        if (j > i) {
-            drawStrokePoints(p, s.points.mid(i, j - i + 1), s.color, s.baseWidth * m_dpr);
-        } else {
-            // 只有一个点落在脏区内（点笔迹，或笔迹仅在脏区擦到一点）：画圆点。
-            // 不处理会漏画轻点笔迹 —— 单点笔迹在橡皮局部重绘后会整点消失。
-            drawStrokePoints(p, s.points.mid(i, 1), s.color, s.baseWidth * m_dpr);
-        }
+        // 只有单点也追加（圆盘）：否则单点笔迹（轻点圆点）在橡皮局部重绘后
+        // 会整点消失
+        appendRibbon(ribbon, s.points.mid(i, j - i + 1), physSize,
+                     s.baseWidth * m_dpr);
         i = j + 1;
     }
+    if (!ribbon.isEmpty())
+        fillRibbon(p, ribbon, s.color);
 }
 
 void RenderWorkerImpl::renderActiveInks(QPainter& p, const QRect& clip, int page) const
@@ -767,7 +1013,7 @@ void RenderWorkerImpl::renderActiveInks(QPainter& p, const QRect& clip, int page
         if (s.points.isEmpty())
             continue;
         // 软笔权重可达 2.0（半径为 W），按 W 外扩而不是 W/2。
-        const qreal pad = s.baseWidth * m_dpr + 2.0;
+        const qreal pad = dirtyPadPx(s.baseWidth * m_dpr);
         drawStrokeClipped(p, s, QRectF(clip), pad, physSize);
     }
 }
@@ -775,73 +1021,98 @@ void RenderWorkerImpl::renderActiveInks(QPainter& p, const QRect& clip, int page
 void RenderWorkerImpl::drawStrokePoints(QPainter& p, const QVector<InkPoint>& pts,
                                         const QColor& color, qreal baseWidthPhys) const
 {
-    const QSizeF physSize(m_physSize);
     if (pts.isEmpty())
         return;
+    // 整笔构建成【一条闭合轮廓】（+侧去程→末端圆帽→-侧回程→起笔圆帽，
+    // WindingFill），随后只 fillPath 一次 —— 见 appendRibbon / fillRibbon。
+    // 旧实现按段独立 setPen(宽度) + drawLine：每个线段的两个圆帽互相重叠，
+    // 外轮廓呈"串珠/扇贝"状，且逐段光栅化导致接缝覆盖率无法合并。
+    QPainterPath ribbon;
+    appendRibbon(ribbon, pts, QSizeF(m_physSize), baseWidthPhys);
+    fillRibbon(p, ribbon, color);
+}
 
-    // 每个 InkPoint 的半线宽（物理px）：baseWidth × max(权重, 0.20) / 2。
-    // 权重即半宽比例，与鸿合 setPointsPressureInfo 的 width*2/W 归一化一致：
-    // 硬笔恒 1.0；软笔起笔圆 0.2（半径 W/10）、行笔 1.0、末点收锋到 0.5。
-    // 0.20 只是抗锯齿画质下限（再细时并集覆盖率会在中心轴留镂空）。
-    constexpr qreal kMinWidthRatio = 0.20;
-    const auto halfWidthAt = [baseWidthPhys, kMinWidthRatio](const InkPoint& ip) {
-        const qreal ratio = qMax(ip.pressure, kMinWidthRatio);
-        return qMax(baseWidthPhys * ratio, 1.0) * 0.5;
-    };
-
+// 抗锯齿填充一条笔迹轮廓（文档 06 第 7.1 节：低分辨率屏的边缘抗锯齿）。
+//
+// 基准手段：QPainter::Antialiasing 开启 + 纯填充不描边（NoPen/SolidPattern）+
+// WindingFill 单条轮廓一次 fillPath + 脏区外扩 4px（dirtyPadPx）。Qt 光栅引擎按
+// 像素被轮廓覆盖的面积占比产生 0..255 覆盖率 alpha，再与背景混合 —— 边缘那圈
+// 过渡色就是覆盖率混合结果，不是额外画的浅色描边。
+//
+// 低分辨率屏增强（7.1 节末段）：DPR≈1 且物理分辨率不高时，一个设备像素相对
+// 笔宽占比大，Qt 原生覆盖率只有单像素过渡，斜边/曲边仍能看出台阶。这里在离屏
+// 2x 缓冲上绘制再按 2x2 预乘盒式平均回 1x（等效 4 倍采样），边缘灰度过渡更
+// 细腻、锯齿感更弱；HiDPI（DPR ≥ 1.25）或 1440p 以上高分屏物理像素已足够细，
+// 不启用（也避免 4K/DPR=1 时整屏笔迹的离屏缓冲膨胀到上百 MB）。
+void RenderWorkerImpl::fillRibbon(QPainter& p, const QPainterPath& ribbon,
+                                  const QColor& color) const
+{
+    if (ribbon.isEmpty())
+        return;
     p.save();
     // 抗锯齿：页缓存是不带覆盖率的 ARGB32 位图，不开此项时笔画边缘直接按
-    // 像素中心取整 → 阶梯状硬边（视觉上明显比白板软件"粗糙"）
+    // 像素中心取整 → 阶梯状硬边
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setPen(Qt::NoPen);
-    p.setBrush(color);
 
-    // 单点：压感圆点（按下圆点 / 轻点笔迹）
-    if (pts.size() == 1) {
-        p.drawEllipse(toPixel(pts.front(), physSize), halfWidthAt(pts.front()),
-                      halfWidthAt(pts.front()));
+    // 低分屏判定：DPR≈1（1x 缩放）且物理像素总量不超过 1080p 级别
+    // （1920×1200 ≈ 2.3M；2560×1440 及以上不启用）
+    const qint64 physPixels = qint64(m_physSize.width()) * qint64(m_physSize.height());
+    const bool superSample = m_dpr > 0.0 && m_dpr < 1.25 && physPixels > 0
+                             && physPixels <= qint64(1920) * 1200;
+    if (!superSample) {
+        p.setBrush(color);
+        p.fillPath(ribbon, color);
         p.restore();
         return;
     }
 
-    // 变宽（压感）笔迹 = 【一条】QPainterPath 内的并集：逐段梯形（两端半线宽
-    // 不同，压感变化连续）+ 逐点圆盘（等价 Qt::RoundJoin，并保证起止为圆帽）。
-    //
-    // 旧实现按段独立 setPen(宽度) + drawLine：每个线段的两个圆帽互相重叠，
-    // 笔画外轮廓由一串圆包络而成，边缘呈"串珠/扇贝"状；且每段各自光栅化，
-    // 接缝处的像素覆盖率无法合并。合并成一条路径一次填充后，整个并集按
-    // 覆盖率统一求并，边缘连续、宽度过渡平滑。
-    //
-    // 圆盘不能只在转折处补：抛掉小角度顶点的圆盘后，相邻 chunk 在顶点处的
-    // 端面抗锯齿边缘会以不同角度叠加，实时书写与翻页重建的边缘覆盖率出现
-    // 可见差异（回归 R5 会失败）。逐点补圆盘时两者一致。
-    // 端帽形状：逐段梯形 + 逐点圆盘，起止都是圆帽。鸿合软笔的回锋末端是
-    // 半宽圆头（权重 0.5），不存在三角尖锋，因此这里不做任何收尖处理。
-    QPainterPath ribbon;
-    ribbon.setFillRule(Qt::WindingFill);
-    QPointF prev = toPixel(pts.front(), physSize);
-    qreal prevH = halfWidthAt(pts.front());
-    addDisc(ribbon, prev, prevH);   // 起点圆帽
-    for (int i = 1; i < pts.size(); ++i) {
-        const QPointF cur = toPixel(pts[i], physSize);
-        const qreal curH = halfWidthAt(pts[i]);
-        const QPointF d = cur - prev;
-        const qreal len = std::hypot(d.x(), d.y());
-        if (len > 1e-9) {
-            // 单位法线（与线段方向同向旋转 90°，保证所有子路径绕向一致：
-            // 绕向不一致会在 WindingFill 的重叠区互相抵消，出现镂空）
-            const QPointF n(-d.y() / len, d.x() / len);
-            ribbon.moveTo(prev + n * prevH);
-            ribbon.lineTo(cur + n * curH);
-            ribbon.lineTo(cur - n * curH);
-            ribbon.lineTo(prev - n * prevH);
-            ribbon.closeSubpath();
-        }
-        addDisc(ribbon, cur, curH);   // 顶点圆角（同时覆盖转弯处的外缘缺口）
-        prev = cur;
-        prevH = curH;
+    constexpr int S = 2;
+    // 只光栅化【轮廓包围盒 ∩ 当前裁剪区 ∩ 页缓存】。局部重绘（书写/擦除）
+    // 的目标区很小，不会为一条长笔迹分配整笔包围盒大小的离屏缓冲。
+    QRectF area = ribbon.boundingRect().adjusted(-1.0, -1.0, 1.0, 1.0);
+    if (p.hasClipping())
+        area = area.intersected(p.clipBoundingRect());
+    const QRect devRect(0, 0, p.device()->width(), p.device()->height());
+    area = area.intersected(QRectF(devRect));
+    const QRect target = area.toAlignedRect();
+    if (target.isEmpty()) {
+        p.restore();
+        return;
     }
-    p.fillPath(ribbon, color);
+
+    QImage hi(QSize(target.width() * S, target.height() * S),
+              QImage::Format_ARGB32_Premultiplied);
+    hi.fill(Qt::transparent);
+    {
+        QPainter hp(&hi);
+        hp.setRenderHint(QPainter::Antialiasing, true);
+        hp.scale(S, S);
+        hp.translate(-target.x(), -target.y());
+        hp.fillPath(ribbon, color);
+    }
+
+    // S×S 预乘盒式平均（预乘空间线性平均才正确）：每通道 (sum + S²/2) / S²
+    QImage lo(target.size(), QImage::Format_ARGB32_Premultiplied);
+    lo.fill(Qt::transparent);
+    const int half = (S * S) / 2;
+    for (int y = 0; y < target.height(); ++y) {
+        const QRgb* r0 = reinterpret_cast<const QRgb*>(hi.constScanLine(y * S));
+        const QRgb* r1 = reinterpret_cast<const QRgb*>(hi.constScanLine(y * S + 1));
+        QRgb* dst = reinterpret_cast<QRgb*>(lo.scanLine(y));
+        for (int x = 0; x < target.width(); ++x) {
+            const QRgb a = r0[x * S], b = r0[x * S + 1];
+            const QRgb c = r1[x * S], d = r1[x * S + 1];
+            dst[x] = qRgba((qRed(a) + qRed(b) + qRed(c) + qRed(d) + half) / (S * S),
+                           (qGreen(a) + qGreen(b) + qGreen(c) + qGreen(d) + half) / (S * S),
+                           (qBlue(a) + qBlue(b) + qBlue(c) + qBlue(d) + half) / (S * S),
+                           (qAlpha(a) + qAlpha(b) + qAlpha(c) + qAlpha(d) + half) / (S * S));
+        }
+    }
+    // 1:1 贴回页缓存（不重采样）：绘制前的页缓存脏区已被清透明，SourceOver
+    // 等价于直接写入；多条笔迹重叠时按 z 序正常混合。
+    p.setRenderHint(QPainter::SmoothPixmapTransform, false);
+    p.drawImage(target.topLeft(), lo);
     p.restore();
 }
 

@@ -32,11 +32,20 @@ public:
     void setEraserSize(int size);       // 自动吸附到最近的 32/64/128
     void setPenKind(PenKind kind);
 
-    // 恢复到出厂默认（红 #E60000 / 粗细 5 / 橡皮 64 / 软笔）。
+    // 恢复到出厂默认（红 #E60000 / 粗细 5 / 橡皮 64 / 笔型沿用持久化默认）。
     // AppController 在进入放映（createUi，先于面板构建）与退出放映
-    // （destroyUi）时调用：笔参数不跨放映保留，与 SidebarState::reset()
-    // 一起保证每次放映都从初始状态开始。
+    // （destroyUi）时调用：颜色/粗细/橡皮不跨放映保留，与 SidebarState::reset()
+    // 一起保证每次放映都从初始状态开始；笔型则取配置文件里的默认值。
     void reset();
+
+    // 会话级应用课程预设：只改本次放映的运行时值（笔型/颜色/粗细/橡皮），
+    // 绝不写 pen.ini、不改变 m_defaultKind（持久化默认笔型保持用户原选择）。
+    // 与现有 setter 一致：锁内改值、锁外发信号，复用范围钳制与既有同步信号。
+    void applySessionPreset(PenKind kind, qreal width, const QColor& color,
+                            int eraserSize);
+
+    // 删除默认笔型配置文件并回到出厂软笔（设置页「重置」调用）。
+    void resetToFactory();
 
     // 橡皮档位（逻辑直径 px，三档 32/64/128）。UI（EraserPanel 的圆点按钮）
     // 与 setEraserSize 的吸附计算共用这一份，避免两处常量各自维护而漂移。
@@ -48,11 +57,16 @@ private:
     PenSettingsImpl(const PenSettingsImpl&) = delete;
     PenSettingsImpl& operator=(const PenSettingsImpl&) = delete;
 
+    // 默认笔型持久化：~/.config/loongpen/pen.ini 的 pen/kind（hard|soft）
+    static PenKind loadKindSetting();
+    static void saveKindSetting(PenKind kind);
+
     mutable QMutex m_mutex;
     QColor m_color;
     qreal m_width;
     int m_eraser;
-    PenKind m_kind = PenKind::Soft;
+    PenKind m_kind = PenKind::Soft;         // 当前笔型（下次放映由下方默认值恢复）
+    PenKind m_defaultKind = PenKind::Soft;  // 持久化默认笔型（无配置时软笔）
 };
 
 } // namespace lp

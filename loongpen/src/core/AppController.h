@@ -29,6 +29,7 @@
 #include <QRect>
 #include <QElapsedTimer>
 #include "common/Contracts.h"
+#include "collab/ClassIslandPluginInstaller.h"
 #include "ui/SettingsStatus.h"
 #include "wps/WpsAddonInstaller.h"
 
@@ -47,6 +48,7 @@ class InputRegionController;
 class SidebarWidget;
 class SidebarState;
 class XcbTrackerImpl;
+class CollabReceiver;
 
 class AppController : public QObject {
     Q_OBJECT
@@ -69,6 +71,13 @@ public:
     // 设置页「重新安装 WPS 加载项」「卸载 WPS 加载项」（同为低频用户动作）
     AddonStatusView reinstallAddon();
     AddonStatusView uninstallAddon();
+
+    // —— ClassIsland 协作插件（设置页“ClassIsland 协作”卡片）——
+    void setStartupCollabResult(const CollabPluginInstallResult& result);
+    CollabInstallView recheckCollab();      // 自动检测（清空手选后重新探测并安装）
+    CollabInstallView reinstallCollab();    // 重新安装插件
+    CollabInstallView uninstallCollab();    // 卸载插件
+    CollabInstallView setCollabDataDir(const QString& dir); // 手选目录并安装
 
     // 服务开关（设置页「关闭服务 / 开启服务」）：关闭后进程继续运行，
     // 但不再随 WPS 放映创建侧边栏/叠加层；重新开启时若正在放映则立即恢复 UI。
@@ -106,6 +115,9 @@ private:
     // UI 生命周期（仅全屏放映期间存在）
     void createUi();
     void destroyUi();
+    // 进入放映时应用 ClassIsland 协作待用预设（仅在 createUi 内、UI 构建完成
+    // 且首次显示前调用；未收到有效预设 / nextProfile=null 时不改动默认状态）
+    void applyPendingCollabPreset();
     void layoutUi();            // 按客户区摆放叠加层/双侧边栏/面板/箭头
     // 按共享状态里的垂直比例摆放双侧边栏（拖动后左右同步；轻量，不触碰渲染几何）
     void placeSidebars();
@@ -130,6 +142,7 @@ private:
     SidebarWidget* m_left = nullptr;
     SidebarWidget* m_right = nullptr;
     SidebarState* m_sidebarState = nullptr;     // 双侧边栏共享状态（单一数据源）
+    CollabReceiver* m_collab = nullptr;         // ClassIsland 课程预设接收器（只缓存，不进 UI）
 
     lp::InkMode m_mode = lp::InkMode::None;
     int m_page = 0;
@@ -145,6 +158,8 @@ private:
     // —— 设置界面状态缓存 ——
     AddonStatusView m_addonView;                // 映射后的展示视图
     bool m_addonResultReady = false;            // false → 主页显示「检测中」
+    CollabInstallView m_collabView;             // ClassIsland 插件安装状态视图
+    bool m_collabResultReady = false;           // false → 卡片显示「检测中」
     QElapsedTimer m_uptime;                     // 进程运行时长
 };
 

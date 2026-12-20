@@ -38,6 +38,7 @@ public:
                    AddonActionFn reinstall, AddonActionFn uninstall,
                    ServiceToggleFn toggleService, QuitFn quit,
                    UpdateHooks update = {},
+                   CollabHooks collab = {},
                    QWidget* parent = nullptr);
 
     // 立即取一次快照并刷新界面（测试与 showEvent 共用）
@@ -51,9 +52,13 @@ private:
     QWidget* buildHomePage();
     void applyStatus(const SettingsStatus& status);
     void updateAddonCard(const AddonStatusView& view);
+    void updateCollabCard(const CollabInstallView& view);
     void handleRecheck();
     void handleAddonAction(QPushButton* button, const QString& runningText,
                            const AddonActionFn& action);
+    void handleCollabAction(QPushButton* button, const QString& runningText,
+                            const std::function<CollabInstallView()>& action);
+    void handleCollabChooseDir();
 
     SnapshotFn m_snapshot;
     RecheckFn m_recheck;
@@ -62,6 +67,7 @@ private:
     ServiceToggleFn m_toggleService;
     QuitFn m_quit;
     UpdateHooks m_update;
+    CollabHooks m_collab;
 
     QListWidget* m_nav = nullptr;
     QStackedWidget* m_stack = nullptr;
@@ -85,6 +91,16 @@ private:
     QPushButton* m_uninstallButton = nullptr;
     QPushButton* m_serviceButton = nullptr;      // 关闭服务 / 开启服务
     QPushButton* m_quitButton = nullptr;         // 退出应用
+
+    // ClassIsland 协作卡片
+    QLabel* m_collabBadge = nullptr;
+    QLabel* m_collabVersionLabel = nullptr;
+    QLabel* m_collabTargetLabel = nullptr;
+    QLabel* m_collabDetail = nullptr;
+    QPushButton* m_collabChooseDirButton = nullptr;
+    QPushButton* m_collabRecheckButton = nullptr;
+    QPushButton* m_collabReinstallButton = nullptr;
+    QPushButton* m_collabUninstallButton = nullptr;
 };
 
 } // namespace lp

@@ -1,0 +1,168 @@
+/* === Design notes === */
+.notes-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 40px;
+  border-top: 1px solid var(--rule);
+}
+.note-item {
+  padding: 20px 0 22px;
+  border-bottom: 1px solid var(--rule);
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  gap: 12px;
+}
+.note-num {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--accent);
+  padding-top: 3px;
+}
+.note-item h3 {
+  font-family: var(--font-display);
+  font-size: 17px;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+  margin-bottom: 6px;
+}
+.note-item p { font-size: 13px; color: var(--muted); line-height: 1.7; }
+.note-item strong { color: var(--ink-2); }
+.callout {
+  margin-top: 22px;
+  padding: 15px 18px;
+  border-left: 3px solid var(--accent);
+  background: var(--accent-softer);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  display: flex; gap: 12px; align-items: flex-start;
+}
+.callout svg { width: 18px; height: 18px; color: var(--accent); flex: 0 0 auto; margin-top: 2px; }
+.callout p { font-size: 13px; color: var(--ink-2); line-height: 1.7; }
+.callout strong { color: var(--accent-strong); }
+
+/* === Sequence === */
+.flow-wrap {
+  background: var(--bg2);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-lg);
+  padding: 26px 24px 22px;
+  box-shadow: var(--shadow-xs);
+}
+.flow {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0;
+  position: relative;
+}
+.flow::before {
+  content: '';
+  position: absolute;
+  left: 8%; right: 8%; top: 17px;
+  height: 1px;
+  background: var(--rule-strong);
+}
+.flow-step { position: relative; padding: 0 8px; text-align: center; }
+.flow-dot {
+  width: 35px; height: 35px; border-radius: 50%;
+  margin: 0 auto 12px;
+  display: grid; place-items: center;
+  background: var(--bg2); border: 1px solid var(--rule-strong);
+  font-family: var(--font-mono); font-size: 11px; color: var(--muted);
+  position: relative; z-index: 1;
+}
+.flow-step.is-key .flow-dot {
+  background: var(--accent); border-color: var(--accent); color: var(--bg2);
+  box-shadow: 0 0 0 4px var(--accent-softer);
+}
+.flow-step.is-hold .flow-dot {
+  background: var(--warn-soft); border-color: var(--warn); color: var(--warn);
+}
+.flow-step h4 { font-size: 12.5px; line-height: 1.4; margin-bottom: 4px; }
+.flow-step p { font-size: 11px; color: var(--muted); line-height: 1.55; }
+.flow-legend {
+  display: flex; flex-wrap: wrap; gap: 16px;
+  margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--rule);
+  font-size: 11px; color: var(--muted);
+}
+.flow-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.flow-legend i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.flow-legend .lg-key { background: var(--accent); }
+.flow-legend .lg-hold { background: var(--warn); }
+.flow-legend .lg-plain { background: var(--rule-strong); }
+
+/* === Tables === */
+.table-wrap {
+  overflow-x: auto; overflow-y: auto; max-height: 640px;
+  border: 1px solid var(--rule); border-radius: var(--radius-md);
+  background: var(--bg2); box-shadow: var(--shadow-xs);
+}
+table.param-table { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 720px; }
+.param-table thead th {
+  position: sticky; top: 0; z-index: 2;
+  background: var(--bg-soft);
+  text-align: left; font-size: 10.5px; letter-spacing: 0.05em; text-transform: uppercase;
+  color: var(--muted); font-weight: 700;
+  padding: 11px 14px; border-bottom: 1px solid var(--rule-strong);
+}
+.param-table td { padding: 11px 14px; border-bottom: 1px solid var(--rule); vertical-align: top; line-height: 1.55; }
+.param-table tbody tr:last-child td { border-bottom: 0; }
+.param-table tbody tr:hover td { background: var(--accent-softer); }
+.param-table td:first-child { white-space: nowrap; }
+.param-table td:nth-child(2) { font-weight: 700; color: var(--ink); }
+.param-table td:nth-child(3) { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-2); }
+.param-table td:nth-child(4) { color: var(--muted); }
+.scope-chip {
+  display: inline-block; font-size: 10px; font-weight: 700; padding: 3px 7px; border-radius: 99px;
+}
+.scope-global { color: var(--accent-strong); background: var(--accent-soft); }
+.scope-course { color: var(--success); background: var(--success-soft); }
+.param-table code {
+  font-family: var(--font-mono); font-size: 11px; color: var(--accent-strong);
+  background: var(--accent-softer); padding: 1px 5px; border-radius: 4px;
+}
+.table-note { margin-top: 12px; font-size: 12px; color: var(--muted); line-height: 1.65; }
+.table-note strong { color: var(--ink-2); }
+
+/* === Deploy === */
+.deploy-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+.deploy-item {
+  border-top: 2px solid var(--ink);
+  padding: 16px 2px 0;
+}
+.deploy-item.is-accent { border-top-color: var(--accent); }
+.deploy-item .step-tag {
+  font-family: var(--font-mono); font-size: 10.5px; color: var(--accent); margin-bottom: 7px;
+}
+.deploy-item h3 { font-family: var(--font-display); font-size: 17px; letter-spacing: -0.015em; margin-bottom: 7px; }
+.deploy-item p { font-size: 12.5px; color: var(--muted); line-height: 1.7; }
+.path-list { display: flex; flex-direction: column; gap: 8px; margin-top: 18px; }
+.path-row {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--radius-sm);
+  background: var(--bg2); font-size: 11.5px;
+}
+.path-row span { color: var(--muted); }
+.path-row code {
+  font-family: var(--font-mono); font-size: 11px; color: var(--accent-strong);
+  background: var(--accent-softer); padding: 2px 6px; border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+.safety-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.safety-row span {
+  font-size: 10.5px; color: var(--muted); border: 1px solid var(--rule);
+  background: var(--bg2); border-radius: 99px; padding: 4px 9px;
+}
+
+@media (max-width: 980px) {
+  .notes-grid { grid-template-columns: 1fr; gap: 0; }
+  .flow { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 0; }
+  .flow::before { display: none; }
+  .deploy-grid { grid-template-columns: 1fr; gap: 22px; }
+}
+@media (max-width: 620px) {
+  .flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .note-item { grid-template-columns: 1fr; gap: 4px; }
+  .flow-wrap { padding: 20px 16px; }
+}

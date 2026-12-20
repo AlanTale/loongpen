@@ -48,15 +48,18 @@ cat > "$D/test_settings.cpp" <<'EOF'
 #include <QAbstractButton>
 #include <QApplication>
 #include <QCoreApplication>
+#include <QFile>
 #include <QLabel>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSettings>
 #include <QStackedWidget>
 #include <QTimer>
 
 #include <cstdio>
 
+#include "ink/PenSettingsImpl.h"
 #include "ui/SettingsDialog.h"
 #include "ui/SettingsStatus.h"
 
@@ -417,6 +420,58 @@ int main(int argc, char** argv)
         check(!updateInstall->isVisible(), "install hidden after reset");
     }
 
+    // —— 关于页默认笔型切换：立即生效 + 写入 pen.ini 持久化 ——
+    auto* penKindBtn = dlg.findChild<QPushButton*>("aboutPenKindButton");
+    check(penKindBtn != nullptr, "pen kind button exists");
+    if (penKindBtn) {
+        auto* ps = lp::PenSettingsImpl::instance();
+        check(penKindBtn->text() == QStringLiteral("硬笔"),
+              "pen kind button initial 硬笔");
+        check(ps->penKind() == lp::PenKind::Soft, "default pen kind soft");
+
+        penKindBtn->click();
+        QCoreApplication::processEvents();
+        check(penKindBtn->text() == QStringLiteral("软笔"),
+              "pen kind button becomes 软笔");
+        check(ps->penKind() == lp::PenKind::Hard, "pen kind switched to hard");
+        {
+            QSettings store(QSettings::IniFormat, QSettings::UserScope,
+                            QStringLiteral("loongpen"), QStringLiteral("pen"));
+            check(store.value(QStringLiteral("pen/kind")).toString()
+                      == QStringLiteral("hard"), "pen.ini persisted hard");
+        }
+
+        // 下次放映的 reset() 应沿用持久化默认值，而不是回软笔
+        ps->reset();
+        check(ps->penKind() == lp::PenKind::Hard,
+              "reset keeps persisted default");
+
+        penKindBtn->click();
+        QCoreApplication::processEvents();
+        check(penKindBtn->text() == QStringLiteral("硬笔"),
+              "pen kind button back to 硬笔");
+        check(ps->penKind() == lp::PenKind::Soft, "pen kind switched back to soft");
+        {
+            QSettings store(QSettings::IniFormat, QSettings::UserScope,
+                            QStringLiteral("loongpen"), QStringLiteral("pen"));
+            check(store.value(QStringLiteral("pen/kind")).toString()
+                      == QStringLiteral("soft"), "pen.ini persisted soft");
+        }
+
+        // 「重置」路径：删除默认笔型配置并回到出厂软笔
+        penKindBtn->click();
+        QCoreApplication::processEvents();
+        ps->resetToFactory();
+        check(ps->penKind() == lp::PenKind::Soft, "factory reset back to soft");
+        check(penKindBtn->text() == QStringLiteral("硬笔"),
+              "button back to 硬笔 after factory reset");
+        {
+            QSettings store(QSettings::IniFormat, QSettings::UserScope,
+                            QStringLiteral("loongpen"), QStringLiteral("pen"));
+            check(!QFile::exists(store.fileName()), "pen.ini removed by reset");
+        }
+    }
+
     dlg.close();
     QCoreApplication::processEvents();
     check(!dlg.isVisible(), "dialog hides on close");
@@ -441,7 +496,9 @@ if [ ! -x "$D/test_settings" ]; then
     bad "离屏测试编译失败"
     exit 1
 fi
-if QT_QPA_PLATFORM=offscreen "$D/test_settings"; then
+mkdir -p "$D/home"
+if HOME="$D/home" XDG_CONFIG_HOME="$D/home/.config" \
+        QT_QPA_PLATFORM=offscreen "$D/test_settings"; then
     ok "离屏 UI 断言"
 else
     bad "离屏 UI 断言"

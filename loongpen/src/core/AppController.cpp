@@ -14,6 +14,8 @@
 #include "ink/PenSettingsImpl.h"
 #include "ui/SidebarWidget.h"
 #include "ui/SidebarState.h"
+#include "collab/CollabReceiver.h"
+#include "collab/CollabProtocol.h"
 #include "x11/OverlayWindow.h"
 #include "x11/InputRegionController.h"
 #include "x11/XcbTrackerImpl.h"
@@ -43,6 +45,7 @@ AppController::AppController(QObject* parent)
 {
     m_uptime.start();
     m_addonView.badge = QStringLiteral("检测中");
+    m_collabView.badge = QStringLiteral("检测中");
 
     // —— 常驻对象（进程生命周期）——
     m_store = new InkStoreImpl(this);
@@ -78,6 +81,17 @@ AppController::AppController(QObject* parent)
         if (m_uiAlive && !m_clientRect.isNull())
             layoutUi();
     });
+
+    // —— ClassIsland 课程批注协作接收器 ——
+    // 只接收并缓存"待用预设"，收到消息时绝不触碰 UI/侧边栏/笔参数/笔迹：
+    // 新预设仅在下次进入放映（createUi）时应用，避免打断当前课堂。
+    m_collab = new CollabReceiver(this);
+    connect(m_collab, &CollabReceiver::snapshotReceived, this,
+            [this]([[maybe_unused]] const CollabSnapshot& snapshot) {
+                LP_DEBUG("COLLAB", "收到课程快照（仅更新待用预设，不触碰当前界面）");
+                if (m_uiAlive || slideshowActive())
+                    LP_DEBUG("COLLAB", "放映中：仅更新待用预设，不应用");
+            });
 
     // —— 页码链路（重构后唯一的翻页判定路径）——
     //   WPS 加载项桥（WPS 官方演示事件，见 src/wps/WpsBridge.h）
@@ -179,6 +193,9 @@ void AppController::start()
     if (!m_bridge->start())
         LP_DEBUG("WPS", "WPS 加载项桥启动失败（端口占用？），页码将只依赖 D-Bus 兜底");
     m_monitor->start();   // D-Bus 探测优先，失败自动降级 XCB 轮询
+    // 课程预设接收器：失败（路径不可写/已有存活实例等）只记日志，不影响主流程
+    if (m_collab && !m_collab->start())
+        LP_DEBUG("COLLAB", "课程预设接收器启动失败（不影响 WPS/批注主流程）");
     LP_DEBUG("WPS", "AppController 已启动，后台监听 WPS 全屏放映");
 }
 
@@ -214,6 +231,40 @@ AddonStatusView AppController::uninstallAddon()
 {
     setStartupAddonResult(uninstallWpsAddon());
     return m_addonView;
+}
+
+void AppController::setStartupCollabResult(const CollabPluginInstallResult& result)
+{
+    m_collabView = mapCollabInstallStatus(result);
+    m_collabResultReady = true;
+}
+
+CollabInstallView AppController::recheckCollab()
+{
+    // 自动检测：清空用户手选路径后按解析链重新探测并安装/更新
+    clearManualClassIslandDataDir();
+    setStartupCollabResult(ensureClassIslandPluginInstalled());
+    return m_collabView;
+}
+
+CollabInstallView AppController::reinstallCollab()
+{
+    setStartupCollabResult(reinstallClassIslandPlugin());
+    return m_collabView;
+}
+
+CollabInstallView AppController::uninstallCollab()
+{
+    setStartupCollabResult(uninstallClassIslandPlugin());
+    return m_collabView;
+}
+
+CollabInstallView AppController::setCollabDataDir(const QString& dir)
+{
+    // 保存手选目录（classisland.ini 的 install/dataDir）后按当前解析链安装
+    setManualClassIslandDataDir(dir);
+    setStartupCollabResult(ensureClassIslandPluginInstalled());
+    return m_collabView;
 }
 
 bool AppController::slideshowActive() const
@@ -266,6 +317,12 @@ SettingsStatus AppController::statusSnapshot() const
     } else {
         status.addon.badge = QStringLiteral("检测中");
         status.addon.level = AddonStatusView::Level::Warning;
+    }
+    if (m_collabResultReady) {
+        status.collab = m_collabView;
+    } else {
+        status.collab.badge = QStringLiteral("检测中");
+        status.collab.level = AddonStatusView::Level::Warning;
     }
 
     if (m_bridge) {
@@ -389,6 +446,15 @@ void AppController::createUi()
                 this, &AppController::onInteractiveGeometryChanged);
     }
 
+    // ClassIsland 协作：在 UI 构建完成、首次显示前应用待用预设。
+    // 此时 m_uiAlive 仍为 false：SidebarState 的信号只会对齐 m_mode / 刷新
+    // 两侧边栏视觉，不会触发 setInkMode 与布局；PenSettings 信号驱动已创建
+    // 的参数面板同步。未收到有效预设（或 nextProfile=null）时保持默认状态。
+    applyPendingCollabPreset();
+    // 预设可能改变了激活工具（批注/橡皮）：叠加层"画面点击归属"同步对齐
+    if (m_overlay)
+        m_overlay->setInkActive(m_mode != lp::InkMode::None);
+
     m_uiAlive = true;
     // 输入处理器同步当前会话状态
     m_input->setMode(m_mode);
@@ -427,6 +493,50 @@ void AppController::destroyUi()
     // 退出全屏：清空全部页笔迹矢量数据 + 渲染线程页缓存（allCleared 联动）
     m_store->clearAll();
     m_clientRect = QRect();
+}
+
+void AppController::applyPendingCollabPreset()
+{
+    // 未收到有效预设 / nextProfile=null → 保持 loongpen 原有默认状态
+    if (!m_collab || !m_collab->hasPendingPreset())
+        return;
+    const CollabPreset p = m_collab->pendingPreset();
+
+    // 字符串 → 枚举/颜色映射（协议层已做白名单校验，未知一律回退默认）
+    const PenKind kind =
+        (p.penKind == QLatin1String("hard")) ? PenKind::Hard : PenKind::Soft;
+    QColor color(0xE6, 0x00, 0x00);   // 默认红 #E60000
+    if (p.penColor == QLatin1String("black"))
+        color = QColor(0x00, 0x00, 0x00);
+    else if (p.penColor == QLatin1String("white"))
+        color = QColor(0xFF, 0xFF, 0xFF);
+    else if (p.penColor == QLatin1String("red"))
+        color = QColor(0xE6, 0x00, 0x00);
+    else if (p.penColor == QLatin1String("yellow"))
+        color = QColor(0xF2, 0xC2, 0x00);
+    else if (p.penColor == QLatin1String("green"))
+        color = QColor(0x00, 0xA6, 0x51);
+    else if (p.penColor == QLatin1String("blue"))
+        color = QColor(0x00, 0x72, 0xC6);
+
+    // 会话级应用笔参数：绝不写 pen.ini、不改变持久化默认笔型
+    PenSettingsImpl::instance()->applySessionPreset(kind, p.penWidth, color,
+                                                     p.eraserSize);
+
+    // 侧边栏共享状态：折叠态 + 激活工具（参数面板保持隐藏）
+    SidebarState::Tool tool = SidebarState::NoTool;
+    if (p.mode == QLatin1String("pen"))
+        tool = SidebarState::Pen;
+    else if (p.mode == QLatin1String("eraser"))
+        tool = SidebarState::Eraser;
+    if (m_sidebarState)
+        m_sidebarState->applyPreset(p.collapsed, tool);
+
+    LP_DEBUG("COLLAB",
+             "应用待用预设 collapsed=%d mode=%s kind=%s width=%d color=%s eraser=%d",
+             p.collapsed ? 1 : 0, p.mode.toUtf8().constData(),
+             p.penKind.toUtf8().constData(), p.penWidth,
+             p.penColor.toUtf8().constData(), p.eraserSize);
 }
 
 void AppController::layoutUi()
@@ -548,7 +658,9 @@ void AppController::onSidebarStateChanged()
 
 void AppController::applyInputRegion()
 {
-    if (!m_overlay || !m_left || !m_right) return;
+    // 几何尚未就绪（createUi 内应用预设时可能间接触发）不重算穿透区域：
+    // 由 layoutUi/maintainUiState 在拿到客户区后统一下发
+    if (!m_overlay || !m_left || !m_right || m_clientRect.isNull()) return;
     // 双侧边栏（含各自的箭头/面板）矩形并集。
     // interactiveRects() 返回屏幕全局坐标，而 XShape 输入区域以叠加窗口
     // 原点（即客户区左上角）为基准，必须换算为窗口局部坐标：

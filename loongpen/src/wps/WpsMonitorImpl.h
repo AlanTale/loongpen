@@ -6,10 +6,19 @@
 // 不新增对外信号）。
 //
 // 放映判定（**唯一来源：WPS 加载项桥**）
-//   进入放映 = 加载项报告放映中：SlideShowBegin 事件，或任意事件的 show=1；
-//   退出放映 = 加载项报告退场：SlideShowEnd 事件，或 show=0，
+//   进入放映 = 加载项报告放映中：SlideShowBegin 事件，或任意事件的 show=1（即时）；
+//   退出放映 = SlideShowEnd 事件（官方退场事实，即时生效），
+//              或 show=0 **持续** kExitConfirmMs 无任何放映证据（确认窗口，见下），
 //              抑或加载项心跳中断超过 kAddonExitMs
 //              （WPS 崩溃/被强杀时不发 end，超时兜底防止 UI 永久残留）。
+//
+//   退场确认窗口（抖动抑制）：show=0 不再单条即时拆 UI，而是先登记"待确认退场"，
+//   窗口内任何放映证据（begin / show=1 / 翻页）都会撤销它。原因：退出放映会立刻
+//   销毁叠加层/双侧边栏并清空笔迹，而加载项的 show 判定在部分现场会交替（同机
+//   多个 WPS 文档由不同加载项实例各按自己的 ActivePresentation 交替上报、退场
+//   瞬间放映窗口半销毁导致探针抖动等）。不加窗口时判定抖动会被直接放大成
+//   "侧边栏闪现一下就自动消失"的无限循环，且抖动源活在 WPS 进程/会话里，重启
+//   本进程无效、重启整机才暂时消失（现场缺陷形态）。
 //   加载项未给出判定（未安装 / show 恒为 -1）时一律视为未放映 —— 不弹 UI。
 //   本版**不再**用 XCB 窗口特征（WM 声明 FULLSCREEN / 几何覆盖 ≥95%）或
 //   D-Bus 状态属性作为放映判据：窗口特征在原理上区分不了"编辑窗口铺满整屏"
@@ -94,6 +103,8 @@ private:
     void onTickPolling();
     void pollGeometry();              // 只取放映窗口几何/窗口 id，不改状态
     void checkAddonStale();           // 加载项心跳中断超时 → 判定退场
+    void requestExit(const char* source);      // show=0：登记待确认退场（抖动抑制）
+    void confirmPendingExit(const char* source); // 确认窗口到期且无放映证据 → 真退场
     void enterFullscreen(bool on, const char* source);
     bool navigate(int dir);              // dir: +1 下一页 / -1 上一页
     void requestPageRefresh();           // 立即发起页码属性查询（记录发起时刻）
@@ -135,6 +146,9 @@ private:
     // ---- 加载项在线凭据（放映判定的唯一来源）----
     // 任何桥事件都会刷新它；放映中超过 kAddonExitMs 无事件即判退场。
     qint64 m_addonLastMs = 0;
+    // 待确认退场的起始时刻（0 = 无待确认退场）。show=0 到达时登记，
+    // 窗口内出现放映证据即清零；到期由节拍统一确认退场（见 requestExit）。
+    qint64 m_exitPendingMs = 0;
 };
 
 } // namespace lp

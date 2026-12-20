@@ -357,6 +357,74 @@ int main(int argc, char** argv)
     }
     std::printf("    整页重建：30 笔 × 200 点 耗时 %.0fms\n", double(timer.elapsed()));
 
+    // ---- R9：变宽段用【外公切线】轮廓（共享切点，不出现垂直法线梯形的外凸折角）----
+    // 两端点半线宽 4px / 2px、圆心距 4px → 公切线倾角 30°：垂直法线梯形的
+    // 侧边中点比公切线外凸约 0.9px，在像素 (102,97) 产生明显覆盖率；公切线为 0。
+    damages = 0;
+    RenderTask toClean{};
+    toClean.type = RenderTaskType::PageSwitch;
+    toClean.pageIndex = 2;
+    timer.restart();
+    worker.submit(toClean);
+    while (damages < 1 && timer.elapsed() < 3000) {
+        QCoreApplication::processEvents();
+        QThread::msleep(1);
+    }
+    RenderTask taper{};
+    taper.type = RenderTaskType::AddSegment;
+    taper.pageIndex = 2;
+    taper.points.append(InkPoint{QPointF(100.0 / 400.0, 100.5 / 300.0), 1.0});
+    taper.points.append(InkPoint{QPointF(104.0 / 400.0, 100.5 / 300.0), 0.5});
+    taper.color = QColor(0xE6, 0x00, 0x00);
+    taper.baseWidth = 8.0;
+
+    // ---- R10：低分屏（DPR=1）斜边覆盖率平滑（2x 超采样离屏绘制 + 盒式下采样）----
+    RenderTask diag{};
+    diag.type = RenderTaskType::AddSegment;
+    diag.pageIndex = 2;
+    diag.points.append(InkPoint{QPointF(20.0 / 400.0, 170.3 / 300.0), 1.0});
+    diag.points.append(InkPoint{QPointF(380.0 / 400.0, 210.7 / 300.0), 1.0});
+    diag.color = QColor(0xE6, 0x00, 0x00);
+    diag.baseWidth = 8.0;
+
+    damages = 0;
+    worker.submit(taper);
+    worker.submit(diag);
+    timer.restart();
+    while (damages < 2 && timer.elapsed() < 3000) {
+        QCoreApplication::processEvents();
+        QThread::msleep(1);
+    }
+
+    QImage edgeImg;
+    worker.withComposedImage([&edgeImg](const QImage& img) {
+        if (!img.isNull())
+            edgeImg = img.copy();
+    });
+    const int bulge = qAlpha(edgeImg.pixel(102, 97));
+    const int core = qAlpha(edgeImg.pixel(102, 100));
+    std::printf("    公切线变宽段：外缘鼓包像素(102,97)=%d 中心实心(102,100)=%d\n",
+                bulge, core);
+    check(bulge <= 8 && core >= 250, "R9 变宽段公切线轮廓无外凸折角");
+
+    QVector<double> colSum;
+    int partialDiag = 0;
+    for (int x = 60; x <= 340; ++x) {
+        int s = 0;
+        for (int y = 160; y <= 240; ++y) {
+            const int a = qAlpha(edgeImg.pixel(x, y));
+            s += a;
+            if (a > 0 && a < 250)
+                ++partialDiag;
+        }
+        colSum.append(s / 255.0);
+    }
+    double rough = 0.0;
+    for (int i = 1; i + 1 < colSum.size(); ++i)
+        rough += qAbs(colSum[i + 1] - 2.0 * colSum[i] + colSum[i - 1]);
+    std::printf("    低分屏斜边：过渡像素=%d 列覆盖二阶差分能量=%.2f\n", partialDiag, rough);
+    check(rough < 6.0 && partialDiag > 420, "R10 低分屏（DPR=1）2x 超采样边缘平滑");
+
     th.quit();
     th.wait();
     std::printf("RESULT: %s\n", g_fail == 0 ? "PASS" : "FAIL");

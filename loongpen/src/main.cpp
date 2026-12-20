@@ -7,6 +7,7 @@
 #include <QGuiApplication>
 #include <QDir>
 #include <QFile>
+#include <QIcon>
 #include <QLockFile>
 #include <QByteArray>
 #include <QPointer>
@@ -20,7 +21,9 @@
 
 #include "common/Contracts.h"
 #include "common/DebugLog.h"
+#include "collab/ClassIslandPluginInstaller.h"
 #include "core/AppController.h"
+#include "ink/PenSettingsImpl.h"
 #include "ui/SettingsDialog.h"
 #include "ui/TrayIndicator.h"
 #include "update/UpdateController.h"
@@ -78,6 +81,8 @@ int main(int argc, char* argv[])
     QApplication::setApplicationName("loongpen");
     QApplication::setOrganizationName("loongpen");
     QApplication::setApplicationVersion(QStringLiteral(LP_VERSION));
+    // 窗口/任务栏图标：与菜单图标同一张位图（内嵌资源，见 src/CMakeLists.txt）
+    QApplication::setWindowIcon(QIcon(QStringLiteral(":/icons/loongpen.png")));
 
     // 菜单/桌面快捷方式入口带 --show-settings；登录自启不带该参数
     const bool manualLaunch =
@@ -182,11 +187,22 @@ int main(int argc, char* argv[])
         return updater->setUpdateEnabled(!updater->updateEnabled());
     };
     updateHooks.status = [updater]() { return toUpdateView(updater->snapshot()); };
-    // 关于页「重置」：更新配置与缓存清空、服务开关恢复开启、加载项重装为当前版本
+    // 关于页「重置」：更新配置与缓存清空、默认笔型回软笔、服务开关恢复开启、
+    // 加载项重装为当前版本
     updateHooks.reset = [controller, updater]() {
         updater->resetState();
+        lp::PenSettingsImpl::instance()->resetToFactory();
         controller->setServiceEnabled(true);
         controller->reinstallAddon();
+    };
+
+    // ClassIsland 协作卡片入口
+    lp::CollabHooks collabHooks;
+    collabHooks.recheck = [controller]() { return controller->recheckCollab(); };
+    collabHooks.reinstall = [controller]() { return controller->reinstallCollab(); };
+    collabHooks.uninstall = [controller]() { return controller->uninstallCollab(); };
+    collabHooks.setDataDir = [controller](const QString& dir) {
+        return controller->setCollabDataDir(dir);
     };
 
     // 设置窗：懒创建、非模态单例；关闭只隐藏，进程退出时释放
@@ -206,7 +222,7 @@ int main(int argc, char* argv[])
                         !controller->serviceEnabled());
                 },
                 []() { QCoreApplication::quit(); },
-                updateHooks);
+                updateHooks, collabHooks);
         }
         settingsDialog->show();
         settingsDialog->raise();
@@ -240,6 +256,24 @@ int main(int argc, char* argv[])
     settingsRequestTimer->start();
 
     controller->start();
+
+    // ClassIsland 插件自动安装：延迟低优先级执行，不阻塞启动；仅在后台记录日志，
+    // 失败不弹提示卡打断课堂，设置页「ClassIsland 协作」卡片可查看状态与手动修复。
+    QTimer::singleShot(1500, controller, [controller]() {
+        const lp::CollabPluginInstallResult res = lp::ensureClassIslandPluginInstalled();
+        controller->setStartupCollabResult(res);
+        const bool wrote = res.state == lp::CollabPluginInstallResult::State::Installed
+            || res.state == lp::CollabPluginInstallResult::State::Updated
+            || res.state == lp::CollabPluginInstallResult::State::Reinstalled
+            || res.state == lp::CollabPluginInstallResult::State::Repaired;
+        LP_DEBUG("COLLAB",
+                 "启动插件安装：state=%d wrote=%d classIslandRunning=%d %s",
+                 static_cast<int>(res.state), wrote ? 1 : 0,
+                 res.classIslandRunning ? 1 : 0, qPrintable(res.message));
+        if (wrote && res.classIslandRunning) {
+            LP_DEBUG("COLLAB", "检测到 ClassIsland 正在运行，请重启 ClassIsland 后生效");
+        }
+    });
 
     // 更新检查调度：启动后 120s + 0~10min 随机抖动（避开登录高峰）。
     // 排障入口 --check-update 立即检查；LOONGPEN_UPDATE_CHECK_DELAY 可覆盖延迟（秒）。

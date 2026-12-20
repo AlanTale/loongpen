@@ -125,6 +125,55 @@ cp "${ADDON_SRC}/index.html" "${ADDON_SRC}/main.js" \
    "${ADDON_SRC}/install-wps-addon.sh" \
    "${STAGE_DIR}/usr/lib/loongpen/wps-addon/"
 
+# ClassIsland 课程批注协作插件（布局与自包含 deb 一致）：ClassIslandPluginInstaller
+# 会从 /usr/lib/loongpen/classisland-plugin 查找源目录。打包输入为插件发布目录
+# classisland-plugin/dist；关键文件缺失时先尝试调用插件构建脚本，仍缺失直接报错，
+# 不得静默打出不含插件的包。
+PLUGIN_DIR="${PROJ_ROOT}/classisland-plugin"
+PLUGIN_DIST="${PLUGIN_DIR}/dist"
+PLUGIN_DLL="Loongpen.ClassIsland.CourseCollab.dll"
+plugin_dist_ready() {
+    [[ -f "${PLUGIN_DIST}/manifest.yml" ]] &&
+        [[ -f "${PLUGIN_DIST}/${PLUGIN_DLL}" ]] &&
+        [[ -f "${PLUGIN_DIST}/icon.png" ]] &&
+        grep -q '^id:[[:space:]]*loongpen\.coursecollab' "${PLUGIN_DIST}/manifest.yml"
+}
+if ! plugin_dist_ready; then
+    echo "==> 插件发布产物缺失或不完整，尝试运行 ${PLUGIN_DIR}/build.sh 构建"
+    if ! command -v dotnet >/dev/null 2>&1; then
+        echo "错误：缺少 ClassIsland 插件产物 ${PLUGIN_DIST}（需 manifest.yml、${PLUGIN_DLL}、icon.png），且未找到 dotnet 无法自动构建" >&2
+        exit 1
+    fi
+    if [[ ! -f "${PLUGIN_DIR}/build.sh" ]]; then
+        echo "错误：缺少插件构建脚本 ${PLUGIN_DIR}/build.sh" >&2
+        exit 1
+    fi
+    if ! bash "${PLUGIN_DIR}/build.sh"; then
+        echo "错误：ClassIsland 插件构建失败（${PLUGIN_DIR}/build.sh）" >&2
+        exit 1
+    fi
+    if ! plugin_dist_ready; then
+        echo "错误：插件构建后仍缺少关键文件：${PLUGIN_DIST} 需包含 manifest.yml（id: loongpen.coursecollab）、${PLUGIN_DLL}、icon.png" >&2
+        exit 1
+    fi
+fi
+mkdir -p "${STAGE_DIR}/usr/lib/loongpen/classisland-plugin"
+cp -a "${PLUGIN_DIST}/." "${STAGE_DIR}/usr/lib/loongpen/classisland-plugin/"
+# .cipx 是分发格式、.pdb 是调试符号，均不是运行文件，不进入安装目录
+rm -f "${STAGE_DIR}/usr/lib/loongpen/classisland-plugin/"*.cipx \
+      "${STAGE_DIR}/usr/lib/loongpen/classisland-plugin/"*.pdb
+for pf in manifest.yml "${PLUGIN_DLL}" icon.png; do
+    if [[ ! -f "${STAGE_DIR}/usr/lib/loongpen/classisland-plugin/${pf}" ]]; then
+        echo "错误：安装目录缺少插件关键文件 /usr/lib/loongpen/classisland-plugin/${pf}" >&2
+        exit 1
+    fi
+done
+grep -q '^id:[[:space:]]*loongpen\.coursecollab' \
+    "${STAGE_DIR}/usr/lib/loongpen/classisland-plugin/manifest.yml" || {
+    echo "错误：插件 manifest.yml 的 id 不是 loongpen.coursecollab" >&2
+    exit 1
+}
+
 # 自动更新：root 助手 + polkit 授权策略。
 # 主程序下载并校验后复制到 /var/tmp/loongpen-update/<uid>/，再经 pkexec 调用；
 # 助手只接受白名单目录 + SHA-256 匹配的本地 deb（docs/auto-update.md 第 9 节）。

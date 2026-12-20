@@ -44,6 +44,9 @@ core() {
     run lp-softpen-profile.sh
     run lp-update-unit.sh
     run lp-settings-smoke.sh
+    run lp-classisland-unit.sh
+    run lp-classisland-install-test.sh
+    run lp-classisland-protocol-test.sh
 }
 
 full() {

@@ -13,6 +13,7 @@ if(X11_FOUND)
 endif()
 add_subdirectory(ui)
 add_subdirectory(update)
+add_subdirectory(collab)
 
 set(LOONGPEN_SOURCES
     main.cpp
@@ -24,6 +25,14 @@ set(LOONGPEN_SOURCES
 
 add_executable(loongpen ${LOONGPEN_SOURCES})
 
+# 品牌图标以 Qt 资源内嵌（窗口图标 / 关于页），运行期不依赖安装路径查找。
+# 刻意挂在可执行目标而不是 lpui 静态库上：静态库里的资源初始化对象可能被
+# 链接器丢弃（没有任何符号被引用时），运行期 :/icons/loongpen.png 就取不到。
+qt_add_resources(loongpen "loongpen_logo"
+    PREFIX "/icons"
+    BASE "ui/resources"
+    FILES ui/resources/loongpen.png)
+
 # 版本号唯一来源：CMake PROJECT_VERSION → main.cpp 的 applicationVersion()
 target_compile_definitions(loongpen PRIVATE LP_VERSION="${PROJECT_VERSION}")
 
@@ -34,6 +43,7 @@ target_link_libraries(loongpen PRIVATE
     lpwps
     lpui
     lpupdate
+    lpcollab
     Qt6::Widgets
     Qt6::DBus
     Qt6::Gui

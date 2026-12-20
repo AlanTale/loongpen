@@ -4,6 +4,9 @@
 
 #include "ink/PenSettingsImpl.h"
 
+#include <QFile>
+#include <QSettings>
+
 namespace lp {
 
 namespace {
@@ -15,7 +18,31 @@ constexpr int   kDefaultEraserSize = 64;
 // 默认软笔：行笔恒为满宽，只在末尾按 100ms 时间窗收锋（快写尾长、慢写
 // 尾短、末尾停留则钝圆），与鸿合 HHStrokesVaryWidthBackwardTime 一致。
 constexpr PenKind kDefaultPenKind  = PenKind::Soft;
+
+// 默认笔型的持久化位置：与 update.ini 同目录（~/.config/loongpen/pen.ini）。
+// 只存用户显式选择的笔型；无文件/无键时按出厂软笔。
+constexpr char kKindKey[] = "pen/kind";
 } // namespace
+
+PenKind PenSettingsImpl::loadKindSetting()
+{
+    QSettings settings(QSettings::IniFormat, QSettings::UserScope,
+                       QStringLiteral("loongpen"), QStringLiteral("pen"));
+    const QString value = settings.value(QString::fromLatin1(kKindKey)).toString().trimmed();
+    return value.compare(QStringLiteral("hard"), Qt::CaseInsensitive) == 0
+               ? PenKind::Hard
+               : kDefaultPenKind;
+}
+
+void PenSettingsImpl::saveKindSetting(PenKind kind)
+{
+    QSettings settings(QSettings::IniFormat, QSettings::UserScope,
+                       QStringLiteral("loongpen"), QStringLiteral("pen"));
+    settings.setValue(QString::fromLatin1(kKindKey),
+                      kind == PenKind::Hard ? QStringLiteral("hard")
+                                            : QStringLiteral("soft"));
+    settings.sync();
+}
 
 const QVector<int>& PenSettingsImpl::eraserSizes()
 {
@@ -33,6 +60,10 @@ PenSettingsImpl::PenSettingsImpl(QObject* parent)
     , m_eraser(kDefaultEraserSize)
     , m_kind(kDefaultPenKind)
 {
+    // 上次选择的默认笔型（无配置时为软笔）：进程启动即沿用，
+    // 之后每次进入放映的 reset() 也回到这个值。
+    m_defaultKind = loadKindSetting();
+    m_kind = m_defaultKind;
 }
 
 PenSettingsImpl* PenSettingsImpl::instance()
@@ -69,11 +100,13 @@ void PenSettingsImpl::setPenKind(PenKind kind)
 {
     {
         QMutexLocker locker(&m_mutex);
-        if (kind == m_kind)
+        if (kind == m_kind && kind == m_defaultKind)
             return;
         m_kind = kind;
+        m_defaultKind = kind;   // 用户选择即成为下次放映的默认笔型
     }
-    emit penKindChanged(kind);   // 左右侧边栏双向同步
+    saveKindSetting(kind);      // 持久化（设置页「硬笔/软笔」按钮与画笔面板共用）
+    emit penKindChanged(kind);  // 左右侧边栏双向同步
 }
 
 void PenSettingsImpl::setPenColor(const QColor& color)
@@ -107,12 +140,62 @@ void PenSettingsImpl::setPenWidth(qreal width)
 void PenSettingsImpl::reset()
 {
     // 放映会话不保留任何参数：走 setter 以复用范围钳制与 changed 信号
-    // （值未变时 setter 自身会跳过发信号，不会产生多余刷新）
+    // （值未变时 setter 自身会跳过发信号，不会产生多余刷新）。
+    // 笔型例外：回到配置里的默认值（无配置即软笔），用户选择可跨放映保留。
     setPenColor(QColor(int(kDefaultColorRed), int(kDefaultColorGreen),
                        int(kDefaultColorBlue)));
     setPenWidth(kDefaultPenWidth);
     setEraserSize(kDefaultEraserSize);
-    setPenKind(kDefaultPenKind);
+    PenKind kind = kDefaultPenKind;
+    {
+        QMutexLocker locker(&m_mutex);
+        kind = m_defaultKind;
+    }
+    setPenKind(kind);
+}
+
+void PenSettingsImpl::applySessionPreset(PenKind kind, qreal width,
+                                         const QColor& color, int eraserSize)
+{
+    // 先设笔型：只改运行时 m_kind，绝不调用 setPenKind（那会持久化并改
+    // m_defaultKind）。锁内比较、锁外发信号，与其它 setter 线程语义一致。
+    bool kindChanged = false;
+    {
+        QMutexLocker locker(&m_mutex);
+        if (kind != m_kind) {
+            m_kind = kind;
+            kindChanged = true;
+        }
+    }
+    if (kindChanged)
+        emit penKindChanged(kind);
+
+    // 其余参数复用既有 setter（自带范围钳制/档位吸附与值未变跳信号）
+    setPenColor(color);
+    setPenWidth(width);
+    setEraserSize(eraserSize);
+}
+
+void PenSettingsImpl::resetToFactory()
+{
+    // 设置页「重置」：删除默认笔型配置，内存回到出厂软笔（不再写回文件）
+    QSettings settings(QSettings::IniFormat, QSettings::UserScope,
+                       QStringLiteral("loongpen"), QStringLiteral("pen"));
+    settings.clear();
+    settings.sync();
+    QFile::remove(settings.fileName());
+
+    bool changed = false;
+    {
+        QMutexLocker locker(&m_mutex);
+        m_defaultKind = kDefaultPenKind;
+        if (m_kind != kDefaultPenKind) {
+            m_kind = kDefaultPenKind;
+            changed = true;
+        }
+    }
+    if (changed)
+        emit penKindChanged(kDefaultPenKind);
 }
 
 void PenSettingsImpl::setEraserSize(int size)

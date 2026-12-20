@@ -63,6 +63,9 @@ for p in usr/bin/loongpen usr/lib/loongpen/bin/loongpen \
          usr/lib/loongpen/loongpen-updater \
          usr/share/polkit-1/actions/local.loongpen.updater.policy \
          usr/lib/loongpen/wps-addon/main.js \
+         usr/lib/loongpen/classisland-plugin/manifest.yml \
+         usr/lib/loongpen/classisland-plugin/Loongpen.ClassIsland.CourseCollab.dll \
+         usr/lib/loongpen/classisland-plugin/icon.png \
          etc/xdg/autostart/loongpen.desktop; do
     if ! grep -q "\./$p$" <<<"$LISTING"; then
         die "deb 缺少 $p"

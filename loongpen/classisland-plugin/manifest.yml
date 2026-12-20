@@ -1,0 +1,11 @@
+id: loongpen.coursecollab
+name: 课程批注协作
+description: 根据 ClassIsland 当前课程，把对应的批注预设单向下发给 loongpen，在 loongpen 下一次进入 PPT 放映时生效。
+entranceAssembly: Loongpen.ClassIsland.CourseCollab.dll
+author: loongpen
+version: 1.0.0.0
+apiVersion: 2.0.0.0
+supportedOSPlatforms:
+  - Linux
+icon: icon.png
+readme: README.md

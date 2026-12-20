@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <!-- ClassIsland 2.x 插件以纯库形式发布（由宿主加载），目标框架与宿主 2.1.0.1 对齐为 net8.0 -->
+        <TargetFramework>net8.0</TargetFramework>
+        <OutputType>Library</OutputType>
+        <UseAppHost>false</UseAppHost>
+        <EnableDynamicLoading>true</EnableDynamicLoading>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <LangVersion>latest</LangVersion>
+        <AssemblyName>Loongpen.ClassIsland.CourseCollab</AssemblyName>
+        <RootNamespace>Loongpen.ClassIsland.CourseCollab</RootNamespace>
+        <Version>1.0.0.0</Version>
+        <AssemblyVersion>1.0.0.0</AssemblyVersion>
+        <FileVersion>1.0.0.0</FileVersion>
+        <ClassIslandPluginSdkVersion>2.1.0.1</ClassIslandPluginSdkVersion>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <!-- 插件运行时依赖由 ClassIsland 宿主提供，故排除 runtime/native 资产（与官方参考插件一致） -->
+        <PackageReference Include="ClassIsland.PluginSdk" Version="$(ClassIslandPluginSdkVersion)">
+            <ExcludeAssets>runtime; native</ExcludeAssets>
+        </PackageReference>
+        <PackageReference Include="ClassIsland.Core" Version="$(ClassIslandPluginSdkVersion)">
+            <ExcludeAssets>runtime; native</ExcludeAssets>
+        </PackageReference>
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- 测试工程位于 tests/ 子目录，不参与插件本体编译 -->
+        <Compile Remove="tests/**" />
+        <None Remove="tests/**" />
+        <AvaloniaXaml Remove="tests/**" />
+        <None Update="manifest.yml">
+            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        </None>
+        <None Update="README.md">
+            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        </None>
+        <None Update="icon.png">
+            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        </None>
+    </ItemGroup>
+
+    <ItemGroup>
+        <AvaloniaXaml Update="**\*.axaml">
+            <Generator>MSBuild:GenerateAvaloniaResource</Generator>
+        </AvaloniaXaml>
+    </ItemGroup>
+
+    <ItemGroup>
+        <AvaloniaResource Include="icon.png" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="Loongpen.ClassIsland.CourseCollab.Tests" />
+    </ItemGroup>
+
+</Project>

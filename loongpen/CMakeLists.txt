@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(loongpen VERSION 0.0.1 LANGUAGES CXX)
+project(loongpen VERSION 0.0.2 LANGUAGES CXX)
 
 # ---------------------------------------------------------------------------
 # C++17 强制

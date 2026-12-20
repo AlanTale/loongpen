@@ -12,6 +12,9 @@ cmake-build-*/
 *.a
 *.dll
 *.exe
+# 插件发布目录 dist 是 deb 打包输入（直接复制进安装包），其中的 DLL 需入库
+!classisland-plugin/dist/
+!classisland-plugin/dist/**
 
 # CMake
 CMakeCache.txt

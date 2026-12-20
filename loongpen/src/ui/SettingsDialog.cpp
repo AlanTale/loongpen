@@ -8,6 +8,8 @@
 #include "ui/Theme.h"
 #include "ui/TutorialPage.h"
 
+#include <QDir>
+#include <QFileDialog>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -75,7 +77,8 @@ QString formatDuration(qint64 seconds)
 SettingsDialog::SettingsDialog(SnapshotFn snapshot, RecheckFn recheck,
                                AddonActionFn reinstall, AddonActionFn uninstall,
                                ServiceToggleFn toggleService, QuitFn quit,
-                               UpdateHooks update, QWidget* parent)
+                               UpdateHooks update, CollabHooks collab,
+                               QWidget* parent)
     : QDialog(parent),
       m_snapshot(std::move(snapshot)),
       m_recheck(std::move(recheck)),
@@ -83,7 +86,8 @@ SettingsDialog::SettingsDialog(SnapshotFn snapshot, RecheckFn recheck,
       m_uninstall(std::move(uninstall)),
       m_toggleService(std::move(toggleService)),
       m_quit(std::move(quit)),
-      m_update(std::move(update))
+      m_update(std::move(update)),
+      m_collab(std::move(collab))
 {
     setWindowTitle(QStringLiteral("loongpen 设置"));
     setWindowModality(Qt::NonModal);
@@ -154,7 +158,28 @@ SettingsDialog::SettingsDialog(SnapshotFn snapshot, RecheckFn recheck,
                 m_quit();
         });
     }
-
+    if (m_collabChooseDirButton) {
+        connect(m_collabChooseDirButton, &QPushButton::clicked, this,
+                &SettingsDialog::handleCollabChooseDir);
+    }
+    if (m_collabRecheckButton) {
+        connect(m_collabRecheckButton, &QPushButton::clicked, this, [this]() {
+            handleCollabAction(m_collabRecheckButton, QStringLiteral("检测中…"),
+                               m_collab.recheck);
+        });
+    }
+    if (m_collabReinstallButton) {
+        connect(m_collabReinstallButton, &QPushButton::clicked, this, [this]() {
+            handleCollabAction(m_collabReinstallButton, QStringLiteral("重新安装中…"),
+                               m_collab.reinstall);
+        });
+    }
+    if (m_collabUninstallButton) {
+        connect(m_collabUninstallButton, &QPushButton::clicked, this, [this]() {
+            handleCollabAction(m_collabUninstallButton, QStringLiteral("卸载中…"),
+                               m_collab.uninstall);
+        });
+    }
 }
 
 QWidget* SettingsDialog::buildHomePage()
@@ -296,6 +321,66 @@ QWidget* SettingsDialog::buildHomePage()
     addonLayout->addLayout(actions);
     root->addWidget(addonCard);
 
+    // —— 卡片 C：ClassIsland 协作 ——
+    auto* collabCard = new QFrame(page);
+    collabCard->setObjectName(QStringLiteral("card"));
+    auto* collabLayout = new QVBoxLayout(collabCard);
+    collabLayout->setContentsMargins(16, 16, 16, 16);
+    collabLayout->setSpacing(12);
+
+    auto* collabHead = new QHBoxLayout;
+    collabHead->setSpacing(8);
+    collabHead->addWidget(makeLabel(QStringLiteral("ClassIsland 协作"), "cardTitle"));
+    collabHead->addStretch();
+    m_collabBadge = new QLabel(QStringLiteral("检测中"));
+    m_collabBadge->setObjectName(QStringLiteral("collabBadge"));
+    m_collabBadge->setProperty("role", "badge");
+    m_collabBadge->setProperty("level", "warning");
+    m_collabBadge->setAlignment(Qt::AlignCenter);
+    m_collabBadge->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+    collabHead->addWidget(m_collabBadge);
+    collabLayout->addLayout(collabHead);
+
+    auto* collabGrid = new QGridLayout;
+    collabGrid->setHorizontalSpacing(12);
+    collabGrid->setVerticalSpacing(8);
+    auto addCollabRow = [&](int row, const QString& key, QLabel*& value,
+                            const char* objectName) {
+        value = makeLabel(QStringLiteral("—"), "fieldValue");
+        value->setObjectName(QString::fromLatin1(objectName));
+        value->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        collabGrid->addWidget(makeLabel(key, "fieldLabel"), row, 0);
+        collabGrid->addWidget(value, row, 1);
+    };
+    addCollabRow(0, QStringLiteral("版本"), m_collabVersionLabel, "collabVersionLabel");
+    addCollabRow(1, QStringLiteral("目标路径"), m_collabTargetLabel, "collabTargetLabel");
+    collabGrid->setColumnStretch(1, 1);
+    collabLayout->addLayout(collabGrid);
+
+    m_collabDetail = makeLabel(QString(), "muted");
+    m_collabDetail->setObjectName(QStringLiteral("collabDetail"));
+    m_collabDetail->setWordWrap(true);
+    m_collabDetail->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_collabDetail->setVisible(false);
+    collabLayout->addWidget(m_collabDetail);
+
+    auto* collabActions = new QHBoxLayout;
+    m_collabChooseDirButton = new QPushButton(QStringLiteral("选择目录…"), collabCard);
+    m_collabChooseDirButton->setObjectName(QStringLiteral("collabChooseDirButton"));
+    collabActions->addWidget(m_collabChooseDirButton);
+    collabActions->addStretch();
+    m_collabReinstallButton = new QPushButton(QStringLiteral("重新安装插件"), collabCard);
+    m_collabReinstallButton->setObjectName(QStringLiteral("collabReinstallButton"));
+    collabActions->addWidget(m_collabReinstallButton);
+    m_collabUninstallButton = new QPushButton(QStringLiteral("卸载插件"), collabCard);
+    m_collabUninstallButton->setObjectName(QStringLiteral("collabUninstallButton"));
+    collabActions->addWidget(m_collabUninstallButton);
+    m_collabRecheckButton = new QPushButton(QStringLiteral("自动检测"), collabCard);
+    m_collabRecheckButton->setObjectName(QStringLiteral("collabRecheckButton"));
+    collabActions->addWidget(m_collabRecheckButton);
+    collabLayout->addLayout(collabActions);
+    root->addWidget(collabCard);
+
     root->addStretch();
     scroll->setWidget(content);
     pageLayout->addWidget(scroll);
@@ -350,6 +435,7 @@ void SettingsDialog::applyStatus(const SettingsStatus& status)
     }
 
     updateAddonCard(status.addon);
+    updateCollabCard(status.collab);
 
     m_bridgeStateLabel->setText(status.bridgeOnline ? QStringLiteral("在线")
                                                     : QStringLiteral("离线"));
@@ -388,6 +474,90 @@ void SettingsDialog::updateAddonCard(const AddonStatusView& view)
 
     m_addonDetail->setText(view.detail);
     m_addonDetail->setVisible(!view.detail.isEmpty());
+}
+
+void SettingsDialog::updateCollabCard(const CollabInstallView& view)
+{
+    if (!m_collabBadge)
+        return;
+    m_collabBadge->setText(view.badge.isEmpty() ? QStringLiteral("检测中")
+                                                : view.badge);
+    const char* level = "warning";
+    if (view.level == AddonStatusView::Level::Ok)
+        level = "ok";
+    else if (view.level == AddonStatusView::Level::Error)
+        level = "error";
+    m_collabBadge->setProperty("level", level);
+    repolish(m_collabBadge);
+
+    if (m_collabVersionLabel) {
+        m_collabVersionLabel->setText(view.version.isEmpty() ? QStringLiteral("—")
+                                                             : view.version);
+    }
+    if (m_collabTargetLabel) {
+        m_collabTargetLabel->setText(view.targetPath.isEmpty()
+                                         ? QStringLiteral("—")
+                                         : view.targetPath);
+    }
+    if (m_collabDetail) {
+        QString detail = view.detail;
+        if (view.restartNeeded && !detail.contains(QStringLiteral("重启 ClassIsland"))) {
+            if (!detail.isEmpty())
+                detail += QStringLiteral("；");
+            detail += QStringLiteral("检测到 ClassIsland 正在运行，重启 ClassIsland 后生效");
+        }
+        m_collabDetail->setText(detail);
+        m_collabDetail->setProperty(
+            "tone", view.level == AddonStatusView::Level::Error ? "error" : "muted");
+        repolish(m_collabDetail);
+        m_collabDetail->setVisible(!detail.isEmpty());
+    }
+}
+
+void SettingsDialog::handleCollabAction(QPushButton* button,
+                                        const QString& runningText,
+                                        const std::function<CollabInstallView()>& action)
+{
+    if (!button || !action)
+        return;
+
+    const QString normalText = button->text();
+    button->setEnabled(false);
+    button->setText(runningText);
+    button->repaint();
+
+    updateCollabCard(action());
+
+    button->setText(normalText);
+    button->setEnabled(true);
+}
+
+void SettingsDialog::handleCollabChooseDir()
+{
+    if (!m_collab.setDataDir || !m_collabChooseDirButton)
+        return;
+
+    QString startDir = QDir::homePath();
+    if (m_collabTargetLabel) {
+        const QString current = m_collabTargetLabel->text();
+        if (!current.isEmpty() && current != QStringLiteral("—"))
+            startDir = current;
+    }
+    const QString dir = QFileDialog::getExistingDirectory(
+        this, QStringLiteral("选择 ClassIsland 数据目录"), startDir,
+        QFileDialog::ShowDirsOnly);
+    if (dir.isEmpty())
+        return;
+
+    const QString normalText = m_collabChooseDirButton->text();
+    m_collabChooseDirButton->setEnabled(false);
+    m_collabChooseDirButton->setText(QStringLiteral("检测中…"));
+    m_collabChooseDirButton->repaint();
+
+    updateCollabCard(m_collab.setDataDir(dir));
+
+    m_collabChooseDirButton->setText(normalText);
+    m_collabChooseDirButton->setEnabled(true);
 }
 
 void SettingsDialog::handleRecheck()

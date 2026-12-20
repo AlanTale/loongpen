@@ -11,6 +11,7 @@
 
 #include <functional>
 
+#include "collab/ClassIslandPluginInstaller.h"
 #include "wps/WpsAddonInstaller.h"
 
 namespace lp {
@@ -22,6 +23,25 @@ struct AddonStatusView {
     QString detail;
     bool wpsRestartNeeded = false;
     bool permissionIssue = false;
+};
+
+// ClassIsland 协作插件安装状态（设置页“ClassIsland 协作”卡片展示）
+struct CollabInstallView {
+    QString badge;                 // 已安装/已更新/未检测到 ClassIsland/未找到插件源/安装失败…
+    AddonStatusView::Level level = AddonStatusView::Level::Warning;
+    QString detail;
+    QString version;
+    QString targetPath;
+    bool restartNeeded = false;    // 本次发生写入且检测到 ClassIsland 正在运行
+    bool permissionIssue = false;
+};
+
+// ClassIsland 协作卡片操作回调（默认空函数，便于测试默认构造）
+struct CollabHooks {
+    std::function<CollabInstallView()> recheck;     // 自动检测（清空手选后重新探测并安装/更新）
+    std::function<CollabInstallView()> reinstall;   // 重新安装插件
+    std::function<CollabInstallView()> uninstall;   // 卸载插件
+    std::function<CollabInstallView(const QString&)> setDataDir; // 手选数据目录并安装
 };
 
 // 自动更新在 UI 侧的展示状态（由 main 从 UpdateController::Snapshot 映射，
@@ -59,6 +79,7 @@ struct SettingsStatus {
     bool wayland = false;
     QString version;
     AddonStatusView addon;
+    CollabInstallView collab;
     bool bridgeOnline = false;
     bool commandChannelSeen = false;
     QString pageSource;
@@ -69,5 +90,8 @@ struct SettingsStatus {
 
 // 加载项安装结果 → 展示视图（纯函数，供 UI 与测试共用）
 AddonStatusView mapAddonStatus(const AddonInstallResult& result);
+
+// ClassIsland 插件安装结果 → 展示视图（纯函数；不调用安装器，仅读取结构体字段）
+CollabInstallView mapCollabInstallStatus(const CollabPluginInstallResult& result);
 
 } // namespace lp

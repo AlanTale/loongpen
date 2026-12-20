@@ -110,4 +110,24 @@ void SidebarState::reset()
         emit collapsedChanged();
 }
 
+void SidebarState::applyPreset(bool collapsed, Tool tool)
+{
+    // 仅 Pen/Eraser 合法，其他（含已有枚举外的值）一律归 NoTool
+    if (tool != Pen && tool != Eraser)
+        tool = NoTool;
+    const bool visualChanged =
+        (m_activeTool != tool) || m_panelVisible || (m_collapsed != collapsed);
+    const bool collapseChanged = (m_collapsed != collapsed);
+    m_activeTool = tool;
+    m_panelVisible = false;   // 预设不展开二级参数面板
+    m_collapsed = collapsed;
+    if (!visualChanged)
+        return;
+    LP_DEBUG("UI", "侧栏状态：应用课程预设 tool=%d collapsed=%d",
+             static_cast<int>(m_activeTool), m_collapsed ? 1 : 0);
+    emit changed();            // 两侧同步刷新：按钮显隐/图标/选中态/栏高
+    if (collapseChanged)
+        emit collapsedChanged();   // 折叠态变化 → AppController 重排布局
+}
+
 } // namespace lp

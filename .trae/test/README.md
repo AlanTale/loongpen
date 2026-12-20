@@ -25,7 +25,7 @@ wsl -d Ubuntu -u root -- bash /mnt/d/.wuzhou_app/AI/PPT/.trae/test/lp-final.sh -
 
 入口逐个脚本汇总退出码，末尾输出「执行脚本数 / 失败数」，任一失败则整体退出码非 0。
 
-## 核心套件（默认 14 个）
+## 核心套件（默认 17 个）
 
 | 脚本 | 覆盖 |
 | --- | --- |
@@ -33,16 +33,19 @@ wsl -d Ubuntu -u root -- bash /mnt/d/.wuzhou_app/AI/PPT/.trae/test/lp-final.sh -
 | `lp-regress3.sh` | 批注实时显示（DPR 1/2）、翻页往返保留、擦除实时、默认模式点击穿透 |
 | `lp-dbus-page-test.sh` | 页码取物理页语义（SlideIndex=3），拒绝动画步进语义（PageIndex=99） |
 | `lp-pagetrack-test.sh` | 页内动画不切批注页；外部真实翻页必须跟随；退出清空/重入无残留 |
-| `lp-fullscreen-gate-test.sh` | 放映判定只认加载项；begin/end/show、心跳 10s 超时、事件级仲裁 |
+| `lp-fullscreen-gate-test.sh` | 放映判定只认加载项；begin/end/show、心跳 10s 超时、show=0 退场确认窗口、判定抖动不得建/拆 UI（侧边栏闪烁） |
 | `lp-addon-perm-test.sh` | 加载项安装权限判定（root 拒绝、只读目录/文件权限） |
 | `lp-addon-merge-test.sh` | 手工安装脚本合并 `publish.xml`，保留其它加载项、自闭合根节点 |
 | `lp-input-focus-test.sh` | XTEST 兜底翻页不得在半途去激活 WPS；翻页后 WPS 按钮仍可点 |
 | `lp-cmd-channel-test.sh` | 命令走加载项官方 JSAPI；通道建立后超时/离线只丢弃，不回退 XTEST |
 | `lp-ink-unit.sh` | 渲染层单元：DPR=2 脏区逻辑坐标、非当前页擦除回写矢量 |
-| `lp-ribbon-check.sh` | 变宽笔迹无镂空、边缘抗锯齿、恒压线宽一致、抑抖有效 |
+| `lp-ribbon-check.sh` | 变宽笔迹无镂空、边缘抗锯齿、恒压线宽一致、公切线轮廓无折角、低分屏 2x 超采样边缘平滑、抑抖有效 |
 | `lp-softpen-profile.sh` | 软笔剖面：行笔恒宽（与速度无关）、末尾 100ms 时间窗回锋（快写尾长/慢写尾短）、末点权重 0.5、起笔圆 0.2W、末尾停留不收锋（钝圆头）、实时与重建一致 |
 | `lp-update-unit.sh` | 自动更新：版本比较、清单严格校验、资产选择、12:00-14:00/18:00-19:00 时间窗、root 助手白名单与哈希边界、关于页「重置」清配置与缓存 |
 | `lp-settings-smoke.sh` | 设置界面：三页导航/主页状态/更新卡片/重新检测/安装状态映射/教程与关于内容/重置按钮对齐与取消、确认分支；Xvfb 后台启动不弹设置、`--show-settings` 唤起/首次打开、Esc 关闭 |
+| `lp-classisland-unit.sh` | ClassIsland 插件 .NET 单元测试（临时目录 `dotnet test -c Release`，缺 dotnet 即失败）；只读校验工作区 `dist/` 关键产物（manifest.yml、入口 DLL、图标、.cipx） |
+| `lp-classisland-install-test.sh` | ClassIsland 插件安装器：自动探测/幂等零写入/自修复/保留 `.disabled` 与更新重装/拒绝 id 不符/手选目录与优先级/卸载保留 `course-profiles.json`/root 跳过/未检测到跳过/运行中进程推算 data 目录 |
+| `lp-classisland-protocol-test.sh` | Xvfb + 模拟 WPS 放映事件 + Unix Socket 注入：放映前只缓存、进入应用预设、放映中切课（含 eraser 预设）不立即生效且笔迹保留、退出重进应用新预设、`pen.ini` 不改写、非法消息丢弃、`nextProfile=null` 保持默认、课间全局预设延迟生效 |
 
 ## 扩展套件（`--full` 追加）
 
